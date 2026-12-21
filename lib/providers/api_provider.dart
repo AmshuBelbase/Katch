@@ -1587,4 +1587,74 @@ class ApiProvider extends ChangeNotifier {
     } catch (_) {}
     throw Exception(detail);
   }
+
+  Future<Map<String, dynamic>> fetchAdminOperationHealth({
+    int days = 7,
+    String? userId,
+    bool refresh = false,
+  }) async {
+    await initFuture;
+    final queryParams = <String, String>{
+      'days': days.toString(),
+      if (userId != null && userId.isNotEmpty) 'user_id': userId,
+      if (refresh) 'refresh': 'true',
+    };
+    final uri = Uri.parse('$baseUrl/admin/audit/health').replace(
+      queryParameters: queryParams,
+    );
+    final response = await _authorizedRequest(
+      (headers) => http.get(uri, headers: headers).timeout(const Duration(seconds: 30)),
+    );
+    if (response.statusCode == 200) {
+      return json.decode(response.body) as Map<String, dynamic>;
+    }
+    String detail = 'HTTP ${response.statusCode}';
+    try {
+      final decoded = json.decode(response.body);
+      if (decoded is Map && decoded['detail'] != null) {
+        detail = decoded['detail'].toString();
+      }
+    } catch (_) {}
+    throw Exception(detail);
+  }
+
+  Future<Map<String, dynamic>> fetchAdminOperationLogs({
+    int limit = 40,
+    int offset = 0,
+    String? operation,
+    String? status,
+    String? userId,
+    int days = 7,
+    String? search,
+  }) async {
+    await initFuture;
+    final queryParams = <String, String>{
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+      'days': days.toString(),
+      if (operation != null && operation.isNotEmpty && operation != 'ALL')
+        'operation': operation,
+      if (status != null && status.isNotEmpty && status != 'all')
+        'status': status,
+      if (userId != null && userId.isNotEmpty) 'user_id': userId,
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+    };
+    final uri = Uri.parse('$baseUrl/admin/audit/operation-logs').replace(
+      queryParameters: queryParams,
+    );
+    final response = await _authorizedRequest(
+      (headers) => http.get(uri, headers: headers).timeout(const Duration(seconds: 30)),
+    );
+    if (response.statusCode == 200) {
+      return json.decode(response.body) as Map<String, dynamic>;
+    }
+    String detail = 'HTTP ${response.statusCode}';
+    try {
+      final decoded = json.decode(response.body);
+      if (decoded is Map && decoded['detail'] != null) {
+        detail = decoded['detail'].toString();
+      }
+    } catch (_) {}
+    throw Exception(detail);
+  }
 }

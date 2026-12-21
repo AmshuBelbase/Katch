@@ -53,6 +53,22 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
   String? _logsError;
   bool _logsLoadedOnce = false;
 
+  // Health & errors tab state
+  final ScrollController _healthScrollController = ScrollController();
+  final TextEditingController _opSearchController = TextEditingController();
+  Timer? _opSearchDebounce;
+  bool _isLoadingHealth = false;
+  bool _healthLoadedOnce = false;
+  String? _healthError;
+  Map<String, dynamic>? _health;
+  String _selectedOpFilter = 'ALL';
+  String _selectedOpStatus = 'all'; // all | failed | fallback | success
+  List<Map<String, dynamic>> _opLogs = [];
+  int _totalOpLogsCount = 0;
+  bool _isLoadingOpLogs = false;
+  bool _isLoadingMoreOpLogs = false;
+  String? _opLogsError;
+
   static const int _logsPageSize = 40;
 
   static const List<Map<String, dynamic>> _dayOptions = [
@@ -79,13 +95,17 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     _tabController.addListener(() {
       if (_tabController.index == 2 && !_logsLoadedOnce && !_isLoadingLogs) {
         _fetchLogs(reset: true);
+      } else if (_tabController.index == 3 && !_healthLoadedOnce && !_isLoadingHealth) {
+        _fetchHealth();
+        _fetchOperationLogs(reset: true);
       }
     });
     _logsScrollController.addListener(_onLogsScroll);
+    _healthScrollController.addListener(_onHealthScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final api = Provider.of<ApiProvider>(context, listen: false);
@@ -99,11 +119,26 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
   void dispose() {
     _prefetchGeneration++;
     _searchDebounce?.cancel();
+    _opSearchDebounce?.cancel();
     _searchController.dispose();
+    _opSearchController.dispose();
     _logsScrollController.removeListener(_onLogsScroll);
     _logsScrollController.dispose();
+    _healthScrollController.removeListener(_onHealthScroll);
+    _healthScrollController.dispose();
     _tabController.dispose();
     super.dispose();
+  }
+
+  void _onHealthScroll() {
+    if (_isLoadingOpLogs || _isLoadingMoreOpLogs) return;
+    if (!_healthScrollController.hasClients) return;
+    if (_healthScrollController.position.pixels >=
+        _healthScrollController.position.maxScrollExtent - 250) {
+      if (_opLogs.length < _totalOpLogsCount) {
+        _fetchOperationLogs(reset: false);
+      }
+    }
   }
 
   void _onLogsScroll() {
@@ -343,6 +378,10 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
       _fetchSummary(prefetchOthers: false);
     }
     if (_logsLoadedOnce) _fetchLogs(reset: true);
+    if (_healthLoadedOnce) {
+      _fetchHealth();
+      _fetchOperationLogs(reset: true);
+    }
   }
 
   void _setUserFilter(String? userId) {
@@ -354,6 +393,10 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
     });
     _fetchSummary(prefetchOthers: true);
     if (_logsLoadedOnce) _fetchLogs(reset: true);
+    if (_healthLoadedOnce) {
+      _fetchHealth();
+      _fetchOperationLogs(reset: true);
+    }
   }
 
   void _refreshAll() {
@@ -361,6 +404,82 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
     if (_tabController.index == 2 || _logsLoadedOnce) {
       _fetchLogs(reset: true);
     }
+    if (_tabController.index == 3 || _healthLoadedOnce) {
+      _fetchHealth(refresh: true);
+      _fetchOperationLogs(reset: true);
+    }
+  }
+
+  Future<void> _fetchHealth({bool refresh = false}) async {
+    setState(() {
+      _isLoadingHealth = true;
+      _healthError = null;
+    });
+    try {
+      final api = Provider.of<ApiProvider>(context, listen: false);
+      final data = await api.fetchAdminOperationHealth(
+        days: _selectedDays,
+        userId: _selectedUserId,
+        refresh: refresh,
+      );
+      if (!mounted) return;
+      setState(() {
+        _health = data;
+        _healthLoadedOnce = true;
+        _isLoadingHealth = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _healthError = e.toString().replaceFirst('Exception: ', '');
+        _isLoadingHealth = false;
+      });
+    }
+  }
+
+  Future<void> _fetchOperationLogs({required bool reset}) async {
+    if (reset) {
+      setState(() {
+        _isLoadingOpLogs = true;
+        _opLogsError = null;
+      });
+    } else {
+      setState(() => _isLoadingMoreOpLogs = true);
+    }
+    try {
+      final api = Provider.of<ApiProvider>(context, listen: false);
+      final data = await api.fetchAdminOperationLogs(
+        limit: _logsPageSize,
+        offset: reset ? 0 : _opLogs.length,
+        operation: _selectedOpFilter,
+        status: _selectedOpStatus,
+        userId: _selectedUserId,
+        days: _selectedDays,
+        search: _opSearchController.text,
+      );
+      if (!mounted) return;
+      final fetched = _asList(data['items']).map(_asMap).toList();
+      setState(() {
+        _opLogs = reset ? fetched : [..._opLogs, ...fetched];
+        _totalOpLogsCount = _asInt(data['total_count']);
+        _isLoadingOpLogs = false;
+        _isLoadingMoreOpLogs = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _opLogsError = e.toString().replaceFirst('Exception: ', '');
+        _isLoadingOpLogs = false;
+        _isLoadingMoreOpLogs = false;
+      });
+    }
+  }
+
+  void _onOpSearchChanged(String _) {
+    _opSearchDebounce?.cancel();
+    _opSearchDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) _fetchOperationLogs(reset: true);
+    });
   }
 
   // --- Safe JSON helpers ---
@@ -571,11 +690,12 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
                 indicatorColor: Theme.of(context).colorScheme.primary,
                 labelColor: Theme.of(context).colorScheme.primary,
                 unselectedLabelColor: Theme.of(context).hintColor,
-                labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
                 tabs: const [
                   Tab(icon: Icon(Icons.insights_rounded, size: 18), text: 'Overview'),
                   Tab(icon: Icon(Icons.analytics_outlined, size: 18), text: 'Insights'),
                   Tab(icon: Icon(Icons.list_alt_rounded, size: 18), text: 'Logs'),
+                  Tab(icon: Icon(Icons.health_and_safety_outlined, size: 18), text: 'Health'),
                 ],
               ),
             ],
@@ -588,6 +708,7 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
           _buildOverviewTab(context),
           _buildInsightsTab(context),
           _buildLogsTab(context),
+          _buildHealthTab(context),
         ],
       ),
     );
@@ -2995,6 +3116,806 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // ==================== TAB 4: HEALTH & ERRORS ====================
+
+  String _formatDuration(dynamic raw) {
+    if (raw == null) return '—';
+    final ms = _asInt(raw);
+    if (ms >= 1000) return '${(ms / 1000).toStringAsFixed(2)}s';
+    return '${ms}ms';
+  }
+
+  Color _opStatusColor(BuildContext context, String status) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    switch (status.toLowerCase()) {
+      case 'success':
+        return AppTheme.successColor(context);
+      case 'fallback':
+        return isDark ? Colors.orangeAccent : AppTheme.warning;
+      default:
+        return AppTheme.errorColor(context);
+    }
+  }
+
+  IconData _opStatusIcon(String status) {
+    switch (status.toLowerCase()) {
+      case 'success':
+        return Icons.check_circle_outline_rounded;
+      case 'fallback':
+        return Icons.sync_problem_rounded;
+      default:
+        return Icons.error_outline_rounded;
+    }
+  }
+
+  Widget _buildHealthTab(BuildContext context) {
+    if (_isLoadingHealth && _health == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_healthError != null && _health == null) {
+      return _buildErrorState(context, _healthError!, () {
+        _fetchHealth(refresh: true);
+        _fetchOperationLogs(reset: true);
+      });
+    }
+    final data = _health;
+    if (data == null) return const SizedBox.shrink();
+
+    if (data['table_missing'] == true) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            padding: const EdgeInsets.all(20),
+            decoration: _cardDecoration(context),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.storage_rounded, size: 48, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(height: 12),
+                const Text(
+                  'operation_logs Table Not Found',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  data['message']?.toString() ??
+                      'Run memory_backend/sql/create_operation_logs.sql in the Supabase SQL Editor to start tracking backend successes, failures, fallbacks, and latencies.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: Theme.of(context).hintColor),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    _fetchHealth(refresh: true);
+                    _fetchOperationLogs(reset: true);
+                  },
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Check Again'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final kpis = _asMap(data['kpis']);
+    final perOp = _asList(data['per_operation']).map(_asMap).toList();
+    final dailySeries = _asList(data['daily_series']).map(_asMap).toList();
+    final topErrors = _asList(data['top_error_types']).map(_asMap).toList();
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        await Future.wait([
+          _fetchHealth(refresh: true),
+          _fetchOperationLogs(reset: true),
+        ]);
+      },
+      child: ListView(
+        controller: _healthScrollController,
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        children: [
+          if (_isLoadingHealth)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 10),
+              child: LinearProgressIndicator(minHeight: 2.5),
+            ),
+          _buildHealthKpiGrid(context, kpis),
+          const SizedBox(height: 16),
+          _buildHealthDailyChart(context, dailySeries),
+          const SizedBox(height: 16),
+          _buildPerOperationCard(context, perOp),
+          if (topErrors.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _buildTopErrorTypesCard(context, topErrors),
+          ],
+          const SizedBox(height: 16),
+          _buildOperationLogsSection(context),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHealthKpiGrid(BuildContext context, Map<String, dynamic> kpis) {
+    final total = _asInt(kpis['total']);
+    final failed = _asInt(kpis['failed']);
+    final fallback = _asInt(kpis['fallback']);
+    final rate = _asDouble(kpis['success_rate']);
+    final groq429 = _asInt(kpis['groq_429_count']);
+    final avgDur = kpis['avg_duration_ms'];
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final warnColor = isDark ? Colors.orangeAccent : AppTheme.warning;
+
+    final cards = [
+      _KpiData(
+        label: 'Reliability Rate',
+        value: total == 0 ? '—' : '${rate.toStringAsFixed(1)}%',
+        subtitle: '$total total tracked ops',
+        icon: Icons.verified_outlined,
+        color: failed > 0 && rate < 95 ? warnColor : AppTheme.successColor(context),
+      ),
+      _KpiData(
+        label: 'Failures',
+        value: _formatCompact(failed),
+        subtitle: total == 0 ? 'No data yet' : '${_asDouble(kpis['failure_rate']).toStringAsFixed(1)}% fail rate',
+        icon: Icons.error_outline_rounded,
+        color: failed > 0 ? AppTheme.errorColor(context) : AppTheme.successColor(context),
+        onTap: failed > 0
+            ? () {
+                setState(() => _selectedOpStatus = 'failed');
+                _fetchOperationLogs(reset: true);
+              }
+            : null,
+      ),
+      _KpiData(
+        label: 'Fallbacks / 429s',
+        value: _formatCompact(fallback),
+        subtitle: '$groq429 Groq 429 event${groq429 == 1 ? '' : 's'}',
+        icon: Icons.sync_problem_rounded,
+        color: warnColor,
+        onTap: fallback > 0
+            ? () {
+                setState(() => _selectedOpStatus = 'fallback');
+                _fetchOperationLogs(reset: true);
+              }
+            : null,
+      ),
+      _KpiData(
+        label: 'Avg Latency',
+        value: _formatDuration(avgDur),
+        subtitle: 'Across timed ops',
+        icon: Icons.timer_outlined,
+        color: const Color(0xFF0284C7),
+      ),
+    ];
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        crossAxisSpacing: 10,
+        mainAxisSpacing: 10,
+        childAspectRatio: 1.5,
+      ),
+      itemCount: cards.length,
+      itemBuilder: (context, idx) => _buildKpiCard(context, cards[idx]),
+    );
+  }
+
+  Widget _buildHealthDailyChart(BuildContext context, List<Map<String, dynamic>> dailySeries) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final okColor = AppTheme.successColor(context);
+    final fbColor = isDark ? Colors.orangeAccent : AppTheme.warning;
+    final failColor = AppTheme.errorColor(context);
+
+    double maxY = 5;
+    for (final d in dailySeries) {
+      final s = _asDouble(d['success']) + _asDouble(d['fallback']) + _asDouble(d['failed']);
+      if (s > maxY) maxY = s;
+    }
+    maxY = (maxY * 1.2).ceilToDouble();
+    final step = dailySeries.isEmpty ? 1 : (dailySeries.length / 5).ceil().clamp(1, 30);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDecoration(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Daily Operations Health',
+            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              _legendDot('Success', okColor),
+              const SizedBox(width: 12),
+              _legendDot('Fallback', fbColor),
+              const SizedBox(width: 12),
+              _legendDot('Failed', failColor),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (dailySeries.isEmpty)
+            const SizedBox(height: 150, child: Center(child: Text('No operations logged yet.')))
+          else
+            SizedBox(
+              height: 185,
+              child: BarChart(
+                BarChartData(
+                  maxY: maxY,
+                  borderData: FlBorderData(show: false),
+                  gridData: FlGridData(
+                    show: true,
+                    drawVerticalLine: false,
+                    getDrawingHorizontalLine: (_) => FlLine(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.08)
+                          : Colors.black.withValues(alpha: 0.06),
+                      strokeWidth: 1,
+                    ),
+                  ),
+                  barTouchData: BarTouchData(
+                    touchTooltipData: BarTouchTooltipData(
+                      getTooltipColor: (_) =>
+                          isDark ? const Color(0xFF262626) : const Color(0xFF1F1F1F),
+                      getTooltipItem: (group, _, _, _) {
+                        final idx = group.x;
+                        if (idx < 0 || idx >= dailySeries.length) return null;
+                        final d = dailySeries[idx];
+                        return BarTooltipItem(
+                          '${d['date']}\nOK: ${_asInt(d['success'])} · FB: ${_asInt(d['fallback'])} · Fail: ${_asInt(d['failed'])}',
+                          const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                        );
+                      },
+                    ),
+                  ),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 32,
+                        getTitlesWidget: (value, meta) {
+                          if (value == meta.max) return const SizedBox.shrink();
+                          return SideTitleWidget(
+                            meta: meta,
+                            child: Text(
+                              _formatCompact(value.toInt()),
+                              style: TextStyle(fontSize: 9.5, color: Theme.of(context).hintColor),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 22,
+                        getTitlesWidget: (value, meta) {
+                          final idx = value.toInt();
+                          if (idx < 0 || idx >= dailySeries.length) return const SizedBox.shrink();
+                          if (idx % step != 0 && idx != dailySeries.length - 1) {
+                            return const SizedBox.shrink();
+                          }
+                          String lbl = dailySeries[idx]['date']?.toString() ?? '';
+                          try {
+                            lbl = DateFormat('M/d').format(DateTime.parse(lbl));
+                          } catch (_) {}
+                          return SideTitleWidget(
+                            meta: meta,
+                            child: Text(lbl, style: TextStyle(fontSize: 9.5, color: Theme.of(context).hintColor)),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  barGroups: List.generate(dailySeries.length, (i) {
+                    final s = _asDouble(dailySeries[i]['success']);
+                    final fb = _asDouble(dailySeries[i]['fallback']);
+                    final fl = _asDouble(dailySeries[i]['failed']);
+                    return BarChartGroupData(
+                      x: i,
+                      barRods: [
+                        BarChartRodData(
+                          toY: s + fb + fl,
+                          width: dailySeries.length > 20 ? 6 : 12,
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
+                          rodStackItems: [
+                            BarChartRodStackItem(0, s, okColor),
+                            BarChartRodStackItem(s, s + fb, fbColor),
+                            BarChartRodStackItem(s + fb, s + fb + fl, failColor),
+                          ],
+                        ),
+                      ],
+                    );
+                  }),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPerOperationCard(BuildContext context, List<Map<String, dynamic>> perOp) {
+    final okColor = AppTheme.successColor(context);
+    final fbColor = Theme.of(context).brightness == Brightness.dark
+        ? Colors.orangeAccent
+        : AppTheme.warning;
+    final failColor = AppTheme.errorColor(context);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDecoration(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Per-Operation Reliability',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+              Text(
+                'Tap to filter',
+                style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (perOp.isEmpty)
+            Text(
+              'No operations recorded yet in this window. Once backend endpoints run, stats will appear here automatically.',
+              style: TextStyle(fontSize: 12.5, color: Theme.of(context).hintColor),
+            )
+          else
+            ...perOp.map((item) {
+              final op = item['operation']?.toString() ?? 'unknown';
+              final s = _asInt(item['success']);
+              final fb = _asInt(item['fallback']);
+              final fl = _asInt(item['failed']);
+              final sum = s + fb + fl;
+              final rate = _asDouble(item['success_rate']);
+              final selected = _selectedOpFilter == op;
+
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () {
+                  setState(() => _selectedOpFilter = selected ? 'ALL' : op);
+                  _fetchOperationLogs(reset: true);
+                },
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.1)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: selected
+                          ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.45)
+                          : Theme.of(context).dividerColor.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _prettyAction(op),
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                            ),
+                          ),
+                          Text(
+                            '${rate.toStringAsFixed(1)}%',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5,
+                              color: fl > 0 && rate < 95 ? failColor : okColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: SizedBox(
+                          height: 7,
+                          child: sum == 0
+                              ? Container(color: Theme.of(context).hintColor.withValues(alpha: 0.15))
+                              : Row(
+                                  children: [
+                                    if (s > 0) Expanded(flex: s, child: Container(color: okColor)),
+                                    if (fb > 0) Expanded(flex: fb, child: Container(color: fbColor)),
+                                    if (fl > 0) Expanded(flex: fl, child: Container(color: failColor)),
+                                  ],
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'OK: $s  ·  FB: $fb  ·  Fail: $fl',
+                            style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+                          ),
+                          Text(
+                            'Avg ${_formatDuration(item['avg_duration_ms'])}',
+                            style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopErrorTypesCard(BuildContext context, List<Map<String, dynamic>> topErrors) {
+    final errColor = AppTheme.errorColor(context);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDecoration(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Top Error Types',
+            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: topErrors.map((e) => _metricPill(
+                  context,
+                  e['error_type']?.toString() ?? 'Error',
+                  '${_asInt(e['count'])}',
+                  errColor,
+                )).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOperationLogsSection(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final statuses = const [
+      {'value': 'all', 'label': 'All'},
+      {'value': 'failed', 'label': 'Failed'},
+      {'value': 'fallback', 'label': 'Fallback'},
+      {'value': 'success', 'label': 'Success'},
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Operation & Error Logs',
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+            if (_selectedOpFilter != 'ALL')
+              TextButton.icon(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () {
+                  setState(() => _selectedOpFilter = 'ALL');
+                  _fetchOperationLogs(reset: true);
+                },
+                icon: const Icon(Icons.close_rounded, size: 14),
+                label: Text(_prettyAction(_selectedOpFilter), style: const TextStyle(fontSize: 11.5)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _opSearchController,
+          onChanged: _onOpSearchChanged,
+          decoration: InputDecoration(
+            hintText: 'Search error message, operation, user...',
+            prefixIcon: const Icon(Icons.search_rounded, size: 20),
+            suffixIcon: _opSearchController.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: () {
+                      _opSearchController.clear();
+                      _fetchOperationLogs(reset: true);
+                    },
+                  )
+                : null,
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: statuses.map((st) {
+              final val = st['value']!;
+              final isSelected = _selectedOpStatus == val;
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: FilterChip(
+                  label: Text(st['label']!, style: const TextStyle(fontSize: 12)),
+                  selected: isSelected,
+                  selectedColor: scheme.primary,
+                  checkmarkColor: scheme.onPrimary,
+                  labelStyle: TextStyle(
+                    color: isSelected ? scheme.onPrimary : scheme.onSurface,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) {
+                    setState(() => _selectedOpStatus = val);
+                    _fetchOperationLogs(reset: true);
+                  },
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _isLoadingOpLogs
+              ? 'Loading operation logs...'
+              : 'Showing ${_opLogs.length} of ${_formatCompact(_totalOpLogsCount)} entries',
+          style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor),
+        ),
+        const SizedBox(height: 8),
+        if (_isLoadingOpLogs && _opLogs.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_opLogsError != null && _opLogs.isEmpty)
+          _buildErrorState(context, _opLogsError!, () => _fetchOperationLogs(reset: true))
+        else if (_opLogs.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            child: Center(
+              child: Text(
+                'No operation logs match the selected filters.',
+                style: TextStyle(color: Theme.of(context).hintColor),
+              ),
+            ),
+          )
+        else ...[
+          ..._opLogs.map((item) => _buildOperationLogCard(context, item)),
+          if (_isLoadingMoreOpLogs)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildOperationLogCard(BuildContext context, Map<String, dynamic> item) {
+    final status = item['status']?.toString() ?? 'failed';
+    final op = item['operation']?.toString() ?? 'unknown';
+    final color = _opStatusColor(context, status);
+    final errType = item['error_type']?.toString();
+    final errMsg = item['error_message']?.toString();
+    final userLabel = item['user_label']?.toString() ?? 'System';
+    final dur = item['duration_ms'];
+
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: Theme.of(context).brightness == Brightness.dark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.06),
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => _showOperationDetailSheet(context, item),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(_opStatusIcon(status), size: 18, color: color),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            status.toUpperCase(),
+                            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: color),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            _prettyAction(op),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        Text(
+                          _formatRelative(item['timestamp']),
+                          style: TextStyle(fontSize: 10.5, color: Theme.of(context).hintColor),
+                        ),
+                      ],
+                    ),
+                    if (errMsg != null && errMsg.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        '${errType != null ? '$errType: ' : ''}$errMsg',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: color),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(Icons.person_outline_rounded, size: 12, color: Theme.of(context).hintColor),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            userLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+                          ),
+                        ),
+                        if (dur != null)
+                          Text(
+                            _formatDuration(dur),
+                            style: TextStyle(fontSize: 10.5, color: Theme.of(context).hintColor),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showOperationDetailSheet(BuildContext context, Map<String, dynamic> item) {
+    final status = item['status']?.toString() ?? 'failed';
+    final color = _opStatusColor(context, status);
+    final pretty = const JsonEncoder.withIndent('  ').convert(item['metadata'] ?? {});
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetCtx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        minChildSize: 0.35,
+        builder: (_, ctrl) => ListView(
+          controller: ctrl,
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    status.toUpperCase(),
+                    style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 12),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _prettyAction(item['operation']?.toString() ?? ''),
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Copy Details',
+                  icon: const Icon(Icons.copy_rounded, size: 20),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(
+                      text: '${item['operation']} [${item['status']}]\n${item['error_type'] ?? ''}: ${item['error_message'] ?? ''}\n$pretty',
+                    ));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Operation details copied')),
+                    );
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _detailMetaRow('Timestamp', _formatExact(item['timestamp'])),
+            _detailMetaRow('User', '${item['user_label']}'),
+            _detailMetaRow('Latency', _formatDuration(item['duration_ms'])),
+            if (item['error_type'] != null)
+              _detailMetaRow('Error Type', item['error_type'].toString()),
+            if (item['error_message'] != null && item['error_message'].toString().isNotEmpty) ...[
+              const Divider(height: 22),
+              const Text('Error Message', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: color.withValues(alpha: 0.25)),
+                ),
+                child: SelectableText(
+                  item['error_message'].toString(),
+                  style: TextStyle(fontSize: 12.5, color: color),
+                ),
+              ),
+            ],
+            const Divider(height: 22),
+            const Text('Metadata', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF1A1A1A)
+                    : Colors.black.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: SelectableText(pretty, style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5)),
+            ),
+          ],
+        ),
       ),
     );
   }
