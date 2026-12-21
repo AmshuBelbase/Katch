@@ -1,3 +1,9 @@
+What's New in v1.2.4:
+
+• Foreground Push Notifications Fixed: Notifications now properly appear as heads-up banners with sound and vibration even while the app is open, and tapping them takes you straight to the relevant screen (Reminders, Notes, AI Chat, Finance, or Daily Drop).
+
+• Android 13+ Notification Permission Support: Added the missing notification runtime permission declaration to ensure reliable alert delivery across newer Android versions.
+
 What's New in v1.2.3:
 
 • Accurate Refund & Security Deposit Handling: Refunds, reimbursements, and security deposit returns (like PG/landlord deposits or cancelled orders) with no matching open Splitwise balance are now recorded as personal income instead of creating mistaken "You owe" debts. Real debt paybacks and new loans/borrowing continue to track as splits accurately.

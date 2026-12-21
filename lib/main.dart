@@ -354,11 +354,23 @@ class DashboardShellState extends State<DashboardShell>
   final GlobalKey _financeKey = GlobalKey();
 
   void _navigateFromMessage(RemoteMessage message) {
-    final screen = message.data['screen'];
+    _navigateFromMessageData(message.data);
+  }
+
+  void _navigateFromMessageData(Map<String, dynamic> data) {
+    if (!mounted) return;
+    final screen = data['screen'] ?? data['target_screen'];
     if (screen == 'reminders') {
       setState(() => _currentIndex = 3);
+    } else if (screen == 'notes' || screen == 'memories') {
+      setState(() => _currentIndex = 1);
+    } else if (screen == 'chat') {
+      setState(() => _currentIndex = 2);
+    } else if (screen == 'finance' || screen == 'transactions' || screen == 'splitwise') {
+      setState(() => _currentIndex = 4);
     } else if (screen == 'daily_drop') {
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         showDialog(
           context: context,
           builder: (context) => Dialog(
@@ -385,7 +397,7 @@ class DashboardShellState extends State<DashboardShell>
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    message.data['title'] ?? 'Daily Drop',
+                    data['title']?.toString() ?? 'Daily Drop',
                     style: const TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
@@ -395,7 +407,7 @@ class DashboardShellState extends State<DashboardShell>
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    message.data['content'] ?? 'Your day is ready!',
+                    data['content']?.toString() ?? 'Your day is ready!',
                     style: const TextStyle(
                       fontSize: 16,
                       height: 1.5,
@@ -569,14 +581,48 @@ class DashboardShellState extends State<DashboardShell>
   }
 
   Future<void> _setupFCM() async {
-    // Request permission (mostly for iOS, but good practice)
+    // Request permission (iOS + Android 13+)
     FirebaseMessaging messaging = FirebaseMessaging.instance;
-    NotificationSettings settings = await messaging.requestPermission();
+    NotificationSettings settings = await messaging.requestPermission(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
 
-    // Create Notification Channels for Android
+    // Ensure foreground push notifications are displayed on iOS too
+    await messaging.setForegroundNotificationPresentationOptions(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+
+    // Initialize local notifications plugin (required before show() on Android/iOS)
     final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
         FlutterLocalNotificationsPlugin();
 
+    const InitializationSettings initSettings = InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      iOS: DarwinInitializationSettings(),
+    );
+
+    await flutterLocalNotificationsPlugin.initialize(
+      settings: initSettings,
+      onDidReceiveNotificationResponse: (NotificationResponse response) {
+        final payload = response.payload;
+        if (payload != null && payload.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(payload);
+            if (decoded is Map<String, dynamic>) {
+              _navigateFromMessageData(decoded);
+            }
+          } catch (e) {
+            debugPrint('Failed to decode notification payload: $e');
+          }
+        }
+      },
+    );
+
+    // Create Notification Channels for Android
     const AndroidNotificationChannel channelFeatures =
         AndroidNotificationChannel(
           'channel_features',
@@ -602,23 +648,14 @@ class DashboardShellState extends State<DashboardShell>
           importance: Importance.high,
         );
 
-    await flutterLocalNotificationsPlugin
+    final androidPlugin = flutterLocalNotificationsPlugin
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.createNotificationChannel(channelFeatures);
+        >();
 
-    await flutterLocalNotificationsPlugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.createNotificationChannel(channelUpdates);
-
-    await flutterLocalNotificationsPlugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.createNotificationChannel(channelReminders);
+    await androidPlugin?.createNotificationChannel(channelFeatures);
+    await androidPlugin?.createNotificationChannel(channelUpdates);
+    await androidPlugin?.createNotificationChannel(channelReminders);
 
     // Subscribe to categorized FCM Topics
     await messaging.subscribeToTopic('topic_features');
@@ -644,24 +681,48 @@ class DashboardShellState extends State<DashboardShell>
       _navigateFromMessage(message);
     });
 
-    // Foreground messages (silently sync data across devices, but show heads-up for push notifications)
-    FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+    // Foreground messages (show heads-up banner AND sync app data)
+    FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
       print("Received foreground message: ${message.messageId}");
 
-      if (message.notification != null) {
-        flutterLocalNotificationsPlugin.show(
-          id: message.hashCode,
-          title: message.notification?.title,
-          body: message.notification?.body,
-          notificationDetails: NotificationDetails(
-            android: AndroidNotificationDetails(
-              message.notification?.android?.channelId ?? 'channel_features',
-              'Foreground Notifications',
-              importance: Importance.max,
-              priority: Priority.high,
+      final title = message.notification?.title ?? message.data['title']?.toString();
+      final body = message.notification?.body ?? message.data['body']?.toString() ?? message.data['content']?.toString();
+
+      if (title != null || body != null) {
+        final channelId = message.notification?.android?.channelId ??
+            (message.data['screen'] == 'reminders'
+                ? 'channel_reminders'
+                : 'channel_features');
+        final channelName = channelId == 'channel_updates'
+            ? 'Updates'
+            : (channelId == 'channel_reminders' ? 'Reminders' : 'Features');
+
+        try {
+          await flutterLocalNotificationsPlugin.show(
+            id: message.hashCode & 0x7fffffff,
+            title: title,
+            body: body,
+            notificationDetails: NotificationDetails(
+              android: AndroidNotificationDetails(
+                channelId,
+                channelName,
+                icon: '@mipmap/ic_launcher',
+                importance: Importance.max,
+                priority: Priority.high,
+                playSound: true,
+                enableVibration: true,
+              ),
+              iOS: const DarwinNotificationDetails(
+                presentAlert: true,
+                presentBadge: true,
+                presentSound: true,
+              ),
             ),
-          ),
-        );
+            payload: jsonEncode(message.data),
+          );
+        } catch (e) {
+          debugPrint('Failed to show foreground notification: $e');
+        }
       }
 
       if (mounted) {
