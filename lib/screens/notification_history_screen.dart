@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../providers/api_provider.dart';
 import '../theme.dart';
 import '../tutorial_keys.dart';
+import '../utils/undo_helper.dart';
 
 class NotificationHistoryScreen extends StatefulWidget {
   const NotificationHistoryScreen({super.key});
@@ -550,6 +551,11 @@ class _NotificationHistoryScreenState extends State<NotificationHistoryScreen> {
               borderRadius: BorderRadius.circular(16),
             ),
             child: const Icon(Icons.delete_outline, color: Colors.white),
+          ),
+          confirmDismiss: (_) => UndoHelper.confirmDelete(
+            context,
+            itemName: 'Notification',
+            detail: 'Remove this notification from your history?',
           ),
           onDismissed: (_) {
             api.deleteNotification(id);

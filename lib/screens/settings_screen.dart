@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/alarm_permissions_service.dart';
 import '../theme.dart';
+import 'terms_and_conditions_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({Key? key}) : super(key: key);
@@ -384,6 +385,40 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                 ],
+                const SizedBox(height: 24),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8.0),
+                  child: Text(
+                    'Legal',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.description_outlined),
+                    title: const Text('Terms & Conditions'),
+                    subtitle: Text(
+                      TermsAndConditionsScreen.isAccepted(_user)
+                          ? 'Accepted · Version ${TermsAndConditionsScreen.currentVersion}'
+                          : 'Version ${TermsAndConditionsScreen.currentVersion}',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const TermsAndConditionsScreen(
+                            requireAcceptance: false,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ],
             ),
     );

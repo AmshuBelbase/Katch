@@ -517,6 +517,16 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     padding: const EdgeInsets.only(right: 20.0),
                     child: const Icon(Icons.delete, color: Colors.white),
                   ),
+                  confirmDismiss: (_) async {
+                    final itemId = t['id'].toString();
+                    if (itemId.startsWith('dummy')) return false;
+                    final label = (t['description'] ?? t['category'] ?? 'this transaction').toString();
+                    return UndoHelper.confirmDelete(
+                      context,
+                      itemName: 'Transaction',
+                      detail: 'Are you sure you want to delete "$label"?',
+                    );
+                  },
                   onDismissed: (direction) {
                     final itemId = t['id'].toString();
                     if (itemId.startsWith('dummy')) return;
@@ -1467,6 +1477,16 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 padding: const EdgeInsets.only(right: 20.0),
                 child: const Icon(Icons.delete, color: Colors.white),
               ),
+              confirmDismiss: (_) async {
+                final itemId = t['id'].toString();
+                if (itemId.startsWith('dummy')) return false;
+                final label = (t['description'] ?? 'this transaction').toString();
+                return UndoHelper.confirmDelete(
+                  context,
+                  itemName: 'Transaction',
+                  detail: 'Are you sure you want to delete "$label"?',
+                );
+              },
               onDismissed: (direction) {
                 final itemId = t['id'].toString();
                 if (itemId.startsWith('dummy')) return;

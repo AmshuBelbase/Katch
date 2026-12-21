@@ -468,6 +468,16 @@ class _RemindersScreenState extends State<RemindersScreen> {
             padding: const EdgeInsets.only(right: 20.0),
             child: const Icon(Icons.delete, color: Colors.white),
           ),
+          confirmDismiss: (_) async {
+            final itemId = item['id'].toString();
+            if (itemId == 'dummy') return false;
+            return UndoHelper.confirmDelete(
+              context,
+              itemName: 'Reminder',
+              detail:
+                  'Are you sure you want to delete "${item['task_name'] ?? 'this reminder'}"?',
+            );
+          },
           onDismissed: (direction) {
             final itemId = item['id'].toString();
             if (itemId == 'dummy') return;

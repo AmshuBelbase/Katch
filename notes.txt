@@ -1,3 +1,11 @@
+What's New in v1.2.7:
+
+• Cleaner, Easier-to-Read AI Chat Replies: AI Chat no longer outputs hard-to-read Markdown tables or symbols like "|" and "_". Replies now use plain paragraphs or clear headings with short, informative bullet points including exact amounts, dates, counts, and comparisons wherever possible.
+
+• Swipe-to-Delete Confirmation: Swiping left on a notification, reminder, personal transaction, or Splitwise entry now asks for confirmation before deleting so accidental swipes won't remove your data—while keeping the existing 5-second Undo option intact.
+
+• Terms & Conditions Screen: Added a Terms & Conditions page that users must review and accept before entering the app (with a Decline & Sign Out option). You can also revisit it anytime under Settings → Legal → Terms & Conditions to view the version and acceptance date.
+
 What's New in v1.2.6:
 
 • Instant Native Lock-Screen Alarm Wake: Alarms now launch a dedicated native ringing screen directly over the lock screen without waiting for the app to load—waking the display immediately with a live clock, pulsing alert, Stop Alarm, Snooze 10m, and an Open in Katch option for more actions. The screen automatically closes if you stop or snooze from the notification.
@@ -48,13 +56,3 @@ What's New in v1.2.1:
 • Fixed Weekly Feature Highlights: Resolved an issue that prevented weekly feature spotlights from sending outside morning hours. Spotlights now use dynamic scheduling so you receive each tip once without missed alerts or duplicates.
 
 • Stability & Error-Handling Improvements: Clearer server error feedback and tighter validation make saving, updating, and searching your memories even more dependable.
-
-What's New in v1.1.9:
-
-• Progressive Notes Loading: Experience instant startup with two-stage sync—your most recent notes and activity chart appear immediately, while older memories load smoothly in the background without freezing the UI.
-
-• Complete Vault & Chronological Ordering: Resolved an issue where notes were sorted alphabetically by ID instead of creation date. All your memories now load in true reverse-chronological order with zero records missed.
-
-• Real-Time Search Enhancements: Search now updates dynamically as older notes finish syncing in the background, accompanied by a subtle sync indicator. Plus, a convenient "Search in All Time" shortcut helps you instantly expand your search if no results match the current month filter.
-
-• Accurate Filter Badges & Counts: Time filter badges (like "This Month" and "All Time") now accurately reflect your exact database record counts in real time.

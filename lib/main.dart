@@ -24,6 +24,7 @@ import 'screens/chat_screen.dart';
 import 'screens/reminders_screen.dart';
 import 'screens/transactions_screen.dart';
 import 'screens/alarm_ring_screen.dart';
+import 'screens/terms_and_conditions_screen.dart';
 import 'services/alarm_permissions_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:showcaseview/showcaseview.dart';
@@ -124,6 +125,14 @@ class _AuthWrapperState extends State<AuthWrapper> {
     final session = Supabase.instance.client.auth.currentSession;
     if (session == null) {
       return const AuthScreen();
+    }
+    if (!TermsAndConditionsScreen.isAccepted(session.user)) {
+      return TermsAndConditionsScreen(
+        requireAcceptance: true,
+        onAccepted: () {
+          if (mounted) setState(() {});
+        },
+      );
     }
     return ShowCaseWidget(
       onFinish: () async {

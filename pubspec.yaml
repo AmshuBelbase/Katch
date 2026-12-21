@@ -5,7 +5,7 @@ description: "A new Flutter project."
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
 # The following defines the version and build number for your application.
-# A version number is three numbers separated by dots, like 1.2.63
+# A version number is three numbers separated by dots, like 1.2.73
 # followed by an optional build number separated by a +.
 # Both the version and the builder number may be overridden in flutter
 # build by specifying --build-name and --build-number, respectively.
@@ -16,16 +16,16 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.2.6+26
+version: 1.2.7+27
 
 # flutter build apk --release
-# Rename-Item build\app\outputs\flutter-apk\app-release.apk katch-v1.2.6.apk 
-# gh release create v1.2.6 build\app\outputs\flutter-apk\katch-v1.2.6.apk --title "v1.2.6" -F notes.txt
+# Rename-Item build\app\outputs\flutter-apk\app-release.apk katch-v1.2.7.apk 
+# gh release create v1.2.7 build\app\outputs\flutter-apk\katch-v1.2.7.apk --title "v1.2.7" -F notes.txt
 
 # right now, notes.txt contains Update Screen Message, edit it to show Message of the new update
 
 # last update git hash: 
-# voice_memory_app: 79de6b631a6709b8985a77888c78ac282db2cdab
+# voice_memory_app: 693435a7a858cd48734ebf42a6c9823da20a6b7f
 # memory_backend: aff6bb85f2900f434f143dc5a1574a79cb6bdf6a
 
 # go through changes made and prepare new message and write on that text file. on same format as of now
