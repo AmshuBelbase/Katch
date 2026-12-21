@@ -386,9 +386,18 @@ class _NotificationHistoryScreenState extends State<NotificationHistoryScreen> {
                     final isSelected = _selectedCategory == filter['key'];
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
+                      child: FilterChip(
                         label: Text(filter['label']!),
                         selected: isSelected,
+                        selectedColor: Theme.of(context).colorScheme.primary,
+                        checkmarkColor: Theme.of(context).colorScheme.onPrimary,
+                        labelStyle: TextStyle(
+                          color: isSelected
+                              ? Theme.of(context).colorScheme.onPrimary
+                              : Theme.of(context).colorScheme.onSurface,
+                          fontWeight:
+                              isSelected ? FontWeight.bold : FontWeight.normal,
+                        ),
                         onSelected: (_) {
                           setState(() {
                             _selectedCategory = filter['key']!;
