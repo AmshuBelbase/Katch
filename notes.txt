@@ -1,3 +1,13 @@
+What's New in v1.2.5:
+
+• Easier Alarm Controls & Full-Screen Ringing View: Turning off a ringing alarm is now effortless from anywhere—use the new Stop and Snooze 10m buttons directly on the notification (even on the lock screen), or act on the new full-screen ringing screen featuring a live clock, Stop & Mark Done, Snooze 10m, Snooze 6h (for non-recurring reminders), and Silence without marking done.
+
+• Lock-Screen Wake & Always-Visible Stop Controls: Alarms now wake the screen and display over the lock screen. If you minimize the ringing screen or open the app while an alarm is already going off, a pinned "Alarm Ringing" banner stays at the top of every tab and the active reminder card in Reminders highlights with quick Snooze 10m and Stop Alarm buttons.
+
+• Admin Audit Logs & Metrics Dashboard: Added an admin-only Audit Logs & Metrics screen under Admin Tools with fast 7-day loading (background-fetching 30d, 90d, and All Time), Overview/Insights/Logs tabs, interactive charts, auto-generated observations, a searchable log explorer, and a selected user's true "Last app use" timestamp (excluding background reminder updates).
+
+• Backend Reliability & Error Monitoring: Added a new Health tab inside the Audit screen powered by non-blocking backend operation logging—tracking success, failure, and fallback rates, Groq 429 rate-limit failovers, average latency, and searchable error logs across AI extraction, transcription, notifications, emails, and chat.
+
 What's New in v1.2.4:
 
 • Foreground Push Notifications Fixed: Notifications now properly appear as heads-up banners with sound and vibration even while the app is open, and tapping them takes you straight to the relevant screen (Reminders, Notes, AI Chat, Finance, or Daily Drop).
