@@ -1,3 +1,15 @@
+What's New in v1.2.2:
+
+• Notification History: View all your past reminder alerts, Daily Drops, feature highlights, and app updates from the new Notification History button right below Settings in the side drawer—complete with unread badges, category filters, tap-to-open navigation, pull-to-refresh, swipe-to-delete, and mark-all-read/clear-all options.
+
+• Multi-Turn AI Chat & Follow-Up Context: AI Chat now remembers earlier messages from your current session (preserving complete recent turns) so you can ask natural follow-up questions. Includes a new-chat reset button, typing indicator, double-send protection, and 5 refreshed quick-prompt chips. The daily limit is now 5 chats per day.
+
+• Smarter, Domain-Focused AI Insights: Queries are automatically routed to only the context you need—personal expenses, splits, reminders, or notes—delivering exact pre-computed totals and itemized transaction ledgers for deeper spending habit analysis while skipping redundant context on follow-ups and topic switches.
+
+• Cleaner Grouped Expense Cards: Multiple personal expenses in the same category from a single note (such as a grocery list) are now automatically grouped and summed into one transaction row with all item names preserved.
+
+• More Resilient AI & Voice Pipeline: Reminder extraction, category updates, and balance lookups now run on a separate dedicated AI model to free up capacity, and voice transcription automatically falls back to Whisper Turbo during peak rate limits.
+
 What's New in v1.2.1:
 
 • Smarter Overdue Reminders & 6-Hour Alarms: Non-recurring reminders now send one clear overdue push alert within the first 60 minutes (showing exact overdue time) instead of repeating endlessly. After 60 minutes, on-device alarms take over every 6 hours for up to 7 days, with a new "Snooze 6h" option right alongside "Stop & Complete".
@@ -19,23 +31,3 @@ What's New in v1.1.9:
 • Real-Time Search Enhancements: Search now updates dynamically as older notes finish syncing in the background, accompanied by a subtle sync indicator. Plus, a convenient "Search in All Time" shortcut helps you instantly expand your search if no results match the current month filter.
 
 • Accurate Filter Badges & Counts: Time filter badges (like "This Month" and "All Time") now accurately reflect your exact database record counts in real time.
-
-What's New in v1.1.8:
-
-• Pull to Refresh: You can now easily refresh your content across the app with a simple pull-down gesture.
-
-• Advanced Search & Date Filters: Finding your memories is now easier with quick time filters (Last 7 Days, This Month, Specific Month, and All Time).
-
-• Dynamic Expense Categories: Transaction categories are now smarter and dynamically synced.
-
-• UI & Experience Polish: Refined the visual display of entities and filters, and resolved minor bugs with the onboarding tutorial.
-
-What's New in v1.1.7:
-
-• Enhanced Finance Insights: Your personal transaction categories now display the exact monetary amount alongside the percentage breakdown, giving you a clearer view of your spending.
-
-• Intelligent Feature Highlights: We've introduced a dynamic, personalized AI notification system. You'll occasionally receive smart, beautifully generated spotlights on app features you might be missing out on—tailored to your exact time zone.
-
-• Improved Foreground Notifications: Upgraded our push notification system to ensure important alerts (like daily drops and feature highlights) reliably show up as heads-up alerts even while you are actively using your phone.
-
-• Under-the-Hood Security & Admin Upgrades: Implemented a robust role-based access system to handle administrative tasks securely without affecting regular users.
