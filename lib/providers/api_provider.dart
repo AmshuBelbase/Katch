@@ -1517,4 +1517,74 @@ class ApiProvider extends ChangeNotifier {
       }
     }
   }
+
+  Future<Map<String, dynamic>> fetchAdminAuditSummary({
+    int days = 30,
+    String? userId,
+    bool refresh = false,
+  }) async {
+    await initFuture;
+    final queryParams = <String, String>{
+      'days': days.toString(),
+      if (userId != null && userId.isNotEmpty) 'user_id': userId,
+      if (refresh) 'refresh': 'true',
+    };
+    final uri = Uri.parse('$baseUrl/admin/audit/summary').replace(
+      queryParameters: queryParams,
+    );
+    final response = await _authorizedRequest(
+      (headers) => http.get(uri, headers: headers).timeout(const Duration(seconds: 30)),
+    );
+    if (response.statusCode == 200) {
+      return json.decode(response.body) as Map<String, dynamic>;
+    }
+    String detail = 'HTTP ${response.statusCode}';
+    try {
+      final decoded = json.decode(response.body);
+      if (decoded is Map && decoded['detail'] != null) {
+        detail = decoded['detail'].toString();
+      }
+    } catch (_) {}
+    throw Exception(detail);
+  }
+
+  Future<Map<String, dynamic>> fetchAdminAuditLogs({
+    int limit = 40,
+    int offset = 0,
+    String? action,
+    String? userId,
+    int days = 0,
+    String? search,
+    int? minVersion,
+    String sort = 'newest',
+  }) async {
+    await initFuture;
+    final queryParams = <String, String>{
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+      'days': days.toString(),
+      'sort': sort,
+      if (action != null && action.isNotEmpty && action != 'ALL') 'action': action,
+      if (userId != null && userId.isNotEmpty) 'user_id': userId,
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (minVersion != null) 'min_version': minVersion.toString(),
+    };
+    final uri = Uri.parse('$baseUrl/admin/audit/logs').replace(
+      queryParameters: queryParams,
+    );
+    final response = await _authorizedRequest(
+      (headers) => http.get(uri, headers: headers).timeout(const Duration(seconds: 30)),
+    );
+    if (response.statusCode == 200) {
+      return json.decode(response.body) as Map<String, dynamic>;
+    }
+    String detail = 'HTTP ${response.statusCode}';
+    try {
+      final decoded = json.decode(response.body);
+      if (decoded is Map && decoded['detail'] != null) {
+        detail = decoded['detail'].toString();
+      }
+    } catch (_) {}
+    throw Exception(detail);
+  }
 }

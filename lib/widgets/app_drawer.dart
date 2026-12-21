@@ -10,6 +10,7 @@ import '../screens/settings_screen.dart';
 import '../screens/notification_history_screen.dart';
 import '../screens/admin_notification_screen.dart';
 import '../screens/admin_categories_screen.dart';
+import '../screens/admin_audit_screen.dart';
 
 class AppDrawer extends StatelessWidget {
   const AppDrawer({super.key});
@@ -181,6 +182,20 @@ class AppDrawer extends StatelessWidget {
                                 MaterialPageRoute(
                                   builder: (context) =>
                                       const AdminCategoriesScreen(),
+                                ),
+                              );
+                            },
+                          ),
+                          ListTile(
+                            contentPadding: const EdgeInsets.only(left: 72),
+                            title: const Text('Audit Logs & Metrics'),
+                            onTap: () {
+                              Navigator.pop(context);
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      const AdminAuditScreen(),
                                 ),
                               );
                             },
