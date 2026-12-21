@@ -41,13 +41,13 @@ Katch is an intelligent voice memory application built with Flutter. It allows u
 - **Advanced Smart Reminders**: 
   - **Auto-Scheduling**: Say a deadline, and it automatically schedules itself.
   - **Recurring Reminders**: Fully supports recurring tasks (e.g., "Remind me to take my pills every day at 8 AM").
-  - **Offline Alarms**: Uses the native `alarm` package to ensure your phone physically rings at the exact due time, even if you are entirely offline or the app is closed.
+  - **Offline Alarms**: Uses the native `alarm` package to ensure your phone physically rings at the exact due time, even if you are entirely offline or the app is closed. Non-recurring overdue reminders escalate to 6-hour recurring alarms after the 60-minute push window (capped at 7 days overdue), with **`Snooze 6h`** and **`Stop & Complete`** actions.
   - **Multi-channel Notifications**: Proactively notifies you via push notifications and daily email digests.
 - **Comprehensive Finance Tracking**: 
   - **Personal Budgeting**: Autonomously extracts personal expenses and incomes. Automatically maps them to custom expense categories (e.g., Groceries, Subscriptions) and visualizes them using dynamic Pie/Bar charts with net balance KPIs.
   - **Splitwise Integration**: Automatically detects when you split bills (e.g., "I split a Rs200 taxi with Sarah & John"). It calculates and tracks exactly who owes whom, keeping your social finances perfectly balanced.
 - **Search & AI Chat**: Easily find past memories and chat with your vault using vector-powered semantic search. Ask questions like "What books did John recommend?" and get instant answers.
-- **Secure Authentication**: Keep your data safe with robust Google OAuth and custom OTP login flows backed by cloud Row-Level Security.
+- **Secure Authentication**: Keep your data safe with robust Google OAuth, custom OTP login flows, automatic session token refresh, and cloud Row-Level Security.
 
 ### Prerequisites
 - Flutter SDK (latest stable version)
