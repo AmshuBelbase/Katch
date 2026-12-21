@@ -10,6 +10,8 @@ import '../tutorial_keys.dart';
 import '../widgets/custom_showcase.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:showcaseview/showcaseview.dart';
+import 'package:alarm/alarm.dart';
+import 'package:alarm/utils/alarm_set.dart';
 
 class RemindersScreen extends StatefulWidget {
   const RemindersScreen({super.key});
@@ -483,9 +485,25 @@ class _RemindersScreenState extends State<RemindersScreen> {
               if (item['id'].toString() == 'dummy') return;
               _showNoteDialog(context, item, api);
             },
-            child: Card(
-              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: ListTile(
+            child: StreamBuilder<AlarmSet>(
+              stream: Alarm.ringing,
+              initialData: Alarm.ringing.valueOrNull ?? AlarmSet.empty(),
+              builder: (context, ringSnap) {
+                final alarmId = api.alarmIdForReminder(item['id']);
+                final isRinging = item['id'].toString() != 'dummy' &&
+                    (ringSnap.data?.alarms.any((a) => a.id == alarmId) ?? false);
+                return Card(
+                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  shape: isRinging
+                      ? RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: const BorderSide(color: AppTheme.error, width: 1.8),
+                        )
+                      : null,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ListTile(
                 leading: index == 0 && isFirstList
                     ? CustomShowcase(
                         showcaseKey: TutorialKeys.reminderCheckboxKey,
@@ -734,6 +752,54 @@ class _RemindersScreenState extends State<RemindersScreen> {
                             ],
                       ),
               ),
+              if (isRinging)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await Alarm.stop(alarmId);
+                            await api.snoozeAlarm(
+                              Map<String, dynamic>.from(item),
+                              duration: ApiProvider.quickSnoozeDuration,
+                            );
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.error,
+                            side: const BorderSide(color: AppTheme.error),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.snooze_rounded, size: 16),
+                          label: const Text('Snooze 10m', style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () async {
+                            await Alarm.stop(alarmId);
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.error,
+                            foregroundColor: Colors.white,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.stop_rounded, size: 16),
+                          label: const Text(
+                            'Stop Alarm',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+              },
             ),
           ),
         );

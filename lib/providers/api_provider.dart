@@ -1383,8 +1383,21 @@ class ApiProvider extends ChangeNotifier {
   static const Duration overdueAlarmInterval = Duration(hours: 6);
   static const Duration overdueAlarmMaxAge = Duration(days: 7);
 
-  int _alarmIdForReminder(dynamic reminderId) =>
+  static const Duration quickSnoozeDuration = Duration(minutes: 10);
+
+  int alarmIdForReminder(dynamic reminderId) =>
       reminderId.toString().hashCode.abs() % 100000;
+
+  int _alarmIdForReminder(dynamic reminderId) => alarmIdForReminder(reminderId);
+
+  Map<String, dynamic>? findReminderForAlarmId(int alarmId) {
+    for (final r in reminders) {
+      if (alarmIdForReminder(r['id']) == alarmId) {
+        return Map<String, dynamic>.from(r);
+      }
+    }
+    return null;
+  }
 
   DateTime? _parseDueLocal(dynamic dueRaw) {
     if (dueRaw == null) return null;
@@ -1399,19 +1412,31 @@ class ApiProvider extends ChangeNotifier {
 
   Future<void> syncAlarms() => _syncAlarms();
 
-  Future<void> snoozeAlarm(Map<String, dynamic> reminder) async {
+  Future<void> snoozeAlarm(
+    Map<String, dynamic> reminder, {
+    Duration? duration,
+  }) async {
     if (reminder['is_completed'] == true) return;
     final status = reminder['status'];
     if (status != 'phone' && status != 'both') return;
-    if (reminder['recurrence_rule'] != null) return;
-
-    final dueLocal = _parseDueLocal(reminder['due_datetime']);
-    if (dueLocal == null || dueLocal.year >= 2099) return;
+    final isQuickSnooze = duration != null;
+    if (!isQuickSnooze && reminder['recurrence_rule'] != null) return;
 
     final now = DateTime.now();
-    final overdueCutoff = dueLocal.add(overdueAlarmMaxAge);
-    final nextAlarmTime = now.add(overdueAlarmInterval);
-    if (!nextAlarmTime.isBefore(overdueCutoff)) return;
+    final DateTime nextAlarmTime;
+    final bool isOverdue;
+
+    if (isQuickSnooze) {
+      nextAlarmTime = now.add(duration);
+      isOverdue = false;
+    } else {
+      final dueLocal = _parseDueLocal(reminder['due_datetime']);
+      if (dueLocal == null || dueLocal.year >= 2099) return;
+      final overdueCutoff = dueLocal.add(overdueAlarmMaxAge);
+      nextAlarmTime = now.add(overdueAlarmInterval);
+      if (!nextAlarmTime.isBefore(overdueCutoff)) return;
+      isOverdue = true;
+    }
 
     final id = _alarmIdForReminder(reminder['id']);
     await Alarm.set(
@@ -1425,9 +1450,15 @@ class ApiProvider extends ChangeNotifier {
           volume: 0.8,
           fadeDuration: const Duration(seconds: 3),
         ),
+        androidSnoozeDuration: quickSnoozeDuration,
         notificationSettings: NotificationSettings(
-          title: 'Katch Overdue Reminder',
-          body: '${reminder['task_name'] ?? 'Task overdue!'} (Overdue)',
+          title: isOverdue ? 'Katch Overdue Reminder' : 'Katch Reminder',
+          body: isOverdue
+              ? '${reminder['task_name'] ?? 'Task overdue!'} (Overdue)'
+              : (reminder['task_name'] ?? 'Task due!'),
+          stopButton: 'Stop',
+          androidSnoozeButton: 'Snooze 10m',
+          androidStopAlarmOnDismiss: true,
         ),
         warningNotificationOnKill: Platform.isIOS,
       ),
@@ -1497,11 +1528,15 @@ class ApiProvider extends ChangeNotifier {
                 volume: 0.8,
                 fadeDuration: const Duration(seconds: 3),
               ),
+              androidSnoozeDuration: quickSnoozeDuration,
               notificationSettings: NotificationSettings(
                 title: isOverdueAlarm ? 'Katch Overdue Reminder' : 'Katch Reminder',
                 body: isOverdueAlarm
                     ? '${r['task_name'] ?? 'Task overdue!'} (Overdue)'
                     : (r['task_name'] ?? 'Task due!'),
+                stopButton: 'Stop',
+                androidSnoozeButton: 'Snooze 10m',
+                androidStopAlarmOnDismiss: true,
               ),
               warningNotificationOnKill: Platform.isIOS,
             );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +11,7 @@ import 'firebase_options.dart';
 import 'utils/widget_sync_helper.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alarm/alarm.dart' hide NotificationSettings;
+import 'package:alarm/utils/alarm_set.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'screens/auth_screen.dart';
 import 'screens/splash_screen.dart';
@@ -21,6 +23,7 @@ import 'screens/memories_screen.dart';
 import 'screens/chat_screen.dart';
 import 'screens/reminders_screen.dart';
 import 'screens/transactions_screen.dart';
+import 'screens/alarm_ring_screen.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:showcaseview/showcaseview.dart';
 import 'tutorial_keys.dart';
@@ -169,9 +172,12 @@ class DashboardShellState extends State<DashboardShell>
     with WidgetsBindingObserver {
   int _currentIndex = 0;
   bool _isTutorialTransitioning = false;
+  StreamSubscription<AlarmSet>? _alarmRingingSub;
+  int? _activeAlarmScreenId;
 
   @override
   void dispose() {
+    _alarmRingingSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -516,68 +522,116 @@ class DashboardShellState extends State<DashboardShell>
     }
   }
 
-  void _setupAlarmListener() {
-    Alarm.ringStream.stream.listen((alarmSettings) {
-      print("Alarm ringing: ${alarmSettings.id}");
-      if (mounted) {
-        final apiProvider = Provider.of<ApiProvider>(
-          context,
-          listen: false,
-        );
-        Map<String, dynamic>? matchedReminder;
-        for (var r in apiProvider.reminders) {
-          if (r['id'].toString().hashCode.abs() % 100000 ==
-              alarmSettings.id) {
-            matchedReminder = Map<String, dynamic>.from(r);
-            break;
+  void _openAlarmRingScreen(AlarmSettings alarmSettings) {
+    if (!mounted) return;
+    if (_activeAlarmScreenId == alarmSettings.id) return;
+    _activeAlarmScreenId = alarmSettings.id;
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => AlarmRingScreen(alarmSettings: alarmSettings),
+          ),
+        )
+        .whenComplete(() {
+          if (_activeAlarmScreenId == alarmSettings.id) {
+            _activeAlarmScreenId = null;
           }
-        }
-        final isNonRecurring =
-            matchedReminder != null && matchedReminder['recurrence_rule'] == null;
+        });
+  }
 
-        setState(() => _currentIndex = 3);
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text("Alarm Ringing!"),
-            content: Text(
-              alarmSettings.notificationSettings.body.isNotEmpty
-                  ? alarmSettings.notificationSettings.body
-                  : "A scheduled reminder is due!",
-            ),
-            actions: [
-              if (isNonRecurring)
-                TextButton(
-                  onPressed: () async {
-                    await Alarm.stop(alarmSettings.id);
-                    Navigator.pop(context);
-                    await apiProvider.snoozeAlarm(matchedReminder!);
-                  },
-                  child: const Text("Snooze 6h"),
+  void _setupAlarmListener() {
+    _alarmRingingSub?.cancel();
+    _alarmRingingSub = Alarm.ringing.listen((alarmSet) {
+      if (!mounted) return;
+      if (alarmSet.alarms.isEmpty) {
+        _activeAlarmScreenId = null;
+        return;
+      }
+      final currentAlarm = alarmSet.alarms.first;
+      print("Alarm ringing: ${currentAlarm.id}");
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _openAlarmRingScreen(currentAlarm);
+      });
+    });
+  }
+
+  Widget _buildActiveAlarmBanner(BuildContext context) {
+    return StreamBuilder<AlarmSet>(
+      stream: Alarm.ringing,
+      initialData: Alarm.ringing.valueOrNull ?? AlarmSet.empty(),
+      builder: (context, snapshot) {
+        final alarms = snapshot.data?.alarms ?? const <AlarmSettings>[];
+        if (alarms.isEmpty) return const SizedBox.shrink();
+        final active = alarms.first;
+        final label = active.notificationSettings.body.isNotEmpty
+            ? active.notificationSettings.body
+            : 'Alarm ringing';
+        return Material(
+          color: AppTheme.error,
+          child: SafeArea(
+            bottom: false,
+            child: InkWell(
+              onTap: () => _openAlarmRingScreen(active),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.alarm_on_rounded, color: Colors.white, size: 22),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Alarm Ringing · Tap to open',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        await Alarm.stop(active.id);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: AppTheme.error,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.stop_rounded, size: 18),
+                      label: const Text(
+                        'Stop',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                      ),
+                    ),
+                  ],
                 ),
-              TextButton(
-                onPressed: () async {
-                  await Alarm.stop(alarmSettings.id);
-                  Navigator.pop(context);
-
-                  if (matchedReminder != null) {
-                    final reminderId = matchedReminder['id'];
-                    final existingStatus =
-                        matchedReminder['status'] ?? 'pending';
-                    await apiProvider.updateReminderSettings(
-                      reminderId,
-                      true,
-                      existingStatus,
-                    );
-                  }
-                },
-                child: Text(isNonRecurring ? "Stop & Complete" : "Stop Alarm"),
               ),
-            ],
+            ),
           ),
         );
-      }
-    });
+      },
+    );
   }
 
   Future<void> _setupFCM() async {
@@ -758,11 +812,18 @@ class DashboardShellState extends State<DashboardShell>
     return AbsorbPointer(
       absorbing: _isTutorialTransitioning,
       child: Scaffold(
-        body: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
-          switchInCurve: Curves.easeIn,
-          switchOutCurve: Curves.easeOut,
-          child: _screens[_currentIndex],
+        body: Column(
+          children: [
+            _buildActiveAlarmBanner(context),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 300),
+                switchInCurve: Curves.easeIn,
+                switchOutCurve: Curves.easeOut,
+                child: _screens[_currentIndex],
+              ),
+            ),
+          ],
         ),
         bottomNavigationBar: NavigationBar(
           selectedIndex: _currentIndex,
