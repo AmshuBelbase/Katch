@@ -1,3 +1,9 @@
+What's New in v1.2.3:
+
+• Accurate Refund & Security Deposit Handling: Refunds, reimbursements, and security deposit returns (like PG/landlord deposits or cancelled orders) with no matching open Splitwise balance are now recorded as personal income instead of creating mistaken "You owe" debts. Real debt paybacks and new loans/borrowing continue to track as splits accurately.
+
+• Consistent Notification History Filters: Updated the Notification History category chips to match the styling and colors of the filter chips on the Notes and Finance screens for a more cohesive look across the app.
+
 What's New in v1.2.2:
 
 • Notification History: View all your past reminder alerts, Daily Drops, feature highlights, and app updates from the new Notification History button right below Settings in the side drawer—complete with unread badges, category filters, tap-to-open navigation, pull-to-refresh, swipe-to-delete, and mark-all-read/clear-all options.

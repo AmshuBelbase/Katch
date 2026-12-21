@@ -16,17 +16,17 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.2.2+22
+version: 1.2.3+23
 
 # flutter build apk --release
-# Rename-Item build\app\outputs\flutter-apk\app-release.apk katch-v1.2.2.apk 
-# gh release create v1.2.2 build\app\outputs\flutter-apk\katch-v1.2.2.apk --title "v1.2.2" -F notes.txt
+# Rename-Item build\app\outputs\flutter-apk\app-release.apk katch-v1.2.3.apk 
+# gh release create v1.2.3 build\app\outputs\flutter-apk\katch-v1.2.3.apk --title "v1.2.3" -F notes.txt
 
 # right now, notes.txt contains Update Screen Message, edit it to show Message of the new update
 
 # last update git hash: 
-# voice_memory_app: df3bbbc0c465c687f5ee5c37a612c23dba757b90
-# memory_backend: 494f14171118e8b75b13c8639af03b9a71d40316
+# voice_memory_app: c3dcd08a5aea4c686246cfc74e97ed48885761b3
+# memory_backend: 2c2be4095787070b2628e0434b368e67902ce64c
 
 # go through changes made and prepare new message and write on that text file. on same format as of now
 
