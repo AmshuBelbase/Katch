@@ -20,17 +20,25 @@ class _ChatScreenState extends State<ChatScreen> {
   final ScrollController _scrollController = ScrollController();
 
   final List<String> _suggestions = [
-    "Recent expenses?",
-    "Pending tasks?",
-    "Summarize my week",
-    "What did I ask you to remember?"
+    "Analyze my expenses this month",
+    "Compare this month vs last month spending",
+    "Who owes me money right now?",
+    "What pending reminders do I have?",
+    "What did I save in my recent notes?",
   ];
 
-  void _sendMessage(String text) {
-    if (text.trim().isEmpty) return;
-    Provider.of<ApiProvider>(context, listen: false).sendChatMessage(text);
+  Future<void> _sendMessage(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final api = Provider.of<ApiProvider>(context, listen: false);
+    if (api.isSendingChat) return;
     _messageController.clear();
+    final future = api.sendChatMessage(trimmed);
     _scrollToBottom();
+    await future;
+    if (mounted) {
+      _scrollToBottom();
+    }
   }
 
   void _scrollToBottom() {
@@ -53,30 +61,43 @@ class _ChatScreenState extends State<ChatScreen> {
           actions: [
             Consumer<ApiProvider>(
               builder: (context, api, child) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Center(
-                    child: CustomShowcase(
-                      showcaseKey: TutorialKeys.chatLimitKey,
-                      title: 'Daily Chat Limit',
-                      description: 'You get 15 free AI chats every day to query your notes and finances.',
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          '${api.remainingChats} left',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (api.chatHistory.isNotEmpty)
+                      IconButton(
+                        tooltip: 'New chat session',
+                        icon: const Icon(Icons.add_comment_outlined, size: 20),
+                        onPressed: api.isSendingChat
+                            ? null
+                            : () => api.clearChatSession(),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 16, left: 4),
+                      child: Center(
+                        child: CustomShowcase(
+                          showcaseKey: TutorialKeys.chatLimitKey,
+                          title: 'Daily Chat Limit',
+                          description: 'You get 5 free AI chats every day to query your notes and finances.',
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              '${api.remainingChats} left',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.primary,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 );
               }
             )
@@ -140,8 +161,33 @@ class _ChatScreenState extends State<ChatScreen> {
                 return ListView.builder(
                   controller: _scrollController,
                   padding: const EdgeInsets.all(16),
-                  itemCount: api.chatHistory.length,
+                  itemCount: api.chatHistory.length + (api.isSendingChat ? 1 : 0),
                   itemBuilder: (context, index) {
+                    if (index == api.chatHistory.length) {
+                      return Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.surface,
+                            borderRadius: const BorderRadius.only(
+                              topLeft: Radius.circular(16),
+                              topRight: Radius.circular(16),
+                              bottomLeft: Radius.circular(4),
+                              bottomRight: Radius.circular(16),
+                            ),
+                            border: Border.all(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.1)),
+                          ),
+                          child: const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      );
+                    }
+
                     final msg = api.chatHistory[index];
                     final isUser = msg['sender'] == 'user';
                     
@@ -199,27 +245,38 @@ class _ChatScreenState extends State<ChatScreen> {
                   )
                 ],
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _messageController,
-                      decoration: const InputDecoration(
-                        hintText: 'Ask your AI Assistant...',
-                        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Consumer<ApiProvider>(
+                builder: (context, api, child) {
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _messageController,
+                          enabled: !api.isSendingChat,
+                          decoration: InputDecoration(
+                            hintText: api.chatHistory.isEmpty
+                                ? 'Ask your AI Assistant...'
+                                : 'Ask a follow-up question...',
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          ),
+                          onSubmitted: _sendMessage,
+                        ),
                       ),
-                      onSubmitted: _sendMessage,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  CircleAvatar(
-                    backgroundColor: Theme.of(context).colorScheme.primary,
-                    child: IconButton(
-                      icon: Icon(Icons.send, color: Theme.of(context).colorScheme.onPrimary, size: 20),
-                      onPressed: () => _sendMessage(_messageController.text),
-                    ),
-                  )
-                ],
+                      const SizedBox(width: 12),
+                      CircleAvatar(
+                        backgroundColor: api.isSendingChat
+                            ? Theme.of(context).colorScheme.primary.withOpacity(0.5)
+                            : Theme.of(context).colorScheme.primary,
+                        child: IconButton(
+                          icon: Icon(Icons.send, color: Theme.of(context).colorScheme.onPrimary, size: 20),
+                          onPressed: api.isSendingChat
+                              ? null
+                              : () => _sendMessage(_messageController.text),
+                        ),
+                      )
+                    ],
+                  );
+                },
               ),
             ),
           )

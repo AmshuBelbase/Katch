@@ -131,7 +131,9 @@ class ApiProvider extends ChangeNotifier {
   String? notificationsError;
   Future<void>? initFuture;
   String connectionStatus = "Initializing Katch...";
-  int remainingChats = 15;
+  static const int dailyChatLimit = 5;
+  int remainingChats = dailyChatLimit;
+  bool isSendingChat = false;
 
   String _getTimezoneOffset() {
     final offset = DateTime.now().timeZoneOffset;
@@ -300,7 +302,8 @@ class ApiProvider extends ChangeNotifier {
     unreadNotificationsCount = 0;
     isLoadingNotifications = false;
     notificationsError = null;
-    remainingChats = 15;
+    remainingChats = dailyChatLimit;
+    isSendingChat = false;
     isAdmin = false;
     Alarm.stopAll();
     notifyListeners();
@@ -912,6 +915,12 @@ class ApiProvider extends ChangeNotifier {
   }
 
   // --- CHAT ---
+  void clearChatSession() {
+    chatHistory.clear();
+    isSendingChat = false;
+    notifyListeners();
+  }
+
   Future<void> fetchChatStatus() async {
     try {
       final response = await _authorizedRequest(
@@ -919,7 +928,7 @@ class ApiProvider extends ChangeNotifier {
       );
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
-        remainingChats = data['remaining_chats'] ?? 15;
+        remainingChats = data['remaining_chats'] ?? dailyChatLimit;
         notifyListeners();
       }
     } catch (e) {
@@ -928,16 +937,49 @@ class ApiProvider extends ChangeNotifier {
   }
 
   Future<void> sendChatMessage(String message) async {
+    final trimmed = message.trim();
+    if (trimmed.isEmpty || isSendingChat) return;
+
     await initFuture;
-    chatHistory.add({"sender": "user", "text": message});
+
+    // Build session history BEFORE appending the current turn, skipping local errors
+    final historyPayload = chatHistory
+        .where((m) => m['isError'] != true)
+        .map((m) => {
+              'role': m['sender'] == 'user' ? 'user' : 'assistant',
+              'content': (m['text'] ?? '').toString(),
+            })
+        .where((m) => (m['content'] ?? '').trim().isNotEmpty)
+        .toList();
+
+    final boundedHistory = <Map<String, String>>[];
+    int totalHistoryChars = 0;
+    const int maxHistoryTotalChars = 10000;
+    for (int i = historyPayload.length - 1; i >= 0; i--) {
+      final msg = historyPayload[i];
+      final msgLen = (msg['content'] ?? '').length;
+      if (totalHistoryChars + msgLen > maxHistoryTotalChars) {
+        break;
+      }
+      boundedHistory.add(msg);
+      totalHistoryChars += msgLen;
+    }
+    final orderedHistory = boundedHistory.reversed.toList();
+
+    chatHistory.add({"sender": "user", "text": trimmed});
+    isSendingChat = true;
     notifyListeners();
 
     try {
-      final offset = Uri.encodeComponent(_getTimezoneOffset());
       final response = await _authorizedRequest(
-        (headers) => http.get(
-          Uri.parse('$baseUrl/chat?q=${Uri.encodeComponent(message)}&timezone_offset=$offset'),
+        (headers) => http.post(
+          Uri.parse('$baseUrl/chat'),
           headers: headers,
+          body: json.encode({
+            'q': trimmed,
+            'timezone_offset': _getTimezoneOffset(),
+            'history': orderedHistory,
+          }),
         ),
       );
       if (response.statusCode == 200) {
@@ -947,12 +989,22 @@ class ApiProvider extends ChangeNotifier {
           remainingChats = data['remaining_chats'];
         }
       } else {
-        chatHistory.add({"sender": "ai", "text": "Sorry, I couldn't process that request."});
+        chatHistory.add({
+          "sender": "ai",
+          "text": "Sorry, I couldn't process that request.",
+          "isError": true,
+        });
       }
     } catch (e) {
-      chatHistory.add({"sender": "ai", "text": "Error: Could not reach the server."});
+      chatHistory.add({
+        "sender": "ai",
+        "text": "Error: Could not reach the server.",
+        "isError": true,
+      });
+    } finally {
+      isSendingChat = false;
+      notifyListeners();
     }
-    notifyListeners();
   }
 
   Future<bool> deleteReminder(String id) async {
