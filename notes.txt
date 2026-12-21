@@ -1,3 +1,11 @@
+What's New in v1.2.6:
+
+• Instant Native Lock-Screen Alarm Wake: Alarms now launch a dedicated native ringing screen directly over the lock screen without waiting for the app to load—waking the display immediately with a live clock, pulsing alert, Stop Alarm, Snooze 10m, and an Open in Katch option for more actions. The screen automatically closes if you stop or snooze from the notification.
+
+• Full-Screen Alarm Permission Prompt: On Android 14+ devices where full-screen notifications are disabled, Katch now shows a one-time startup prompt with a direct Enable button (and updates live as soon as you return from Settings) so locked-screen alarms always wake your display.
+
+• Alarms & Lock Screen Settings: Added a new Alarms & Lock Screen section under Settings showing live status and quick toggles for Full-Screen Alarms, plus optional controls for Show Over Other Apps (with the Android 13+ restricted-settings hint) and Unrestricted Battery to prevent delayed alarms on strict battery-saving phones.
+
 What's New in v1.2.5:
 
 • Easier Alarm Controls & Full-Screen Ringing View: Turning off a ringing alarm is now effortless from anywhere—use the new Stop and Snooze 10m buttons directly on the notification (even on the lock screen), or act on the new full-screen ringing screen featuring a live clock, Stop & Mark Done, Snooze 10m, Snooze 6h (for non-recurring reminders), and Silence without marking done.
