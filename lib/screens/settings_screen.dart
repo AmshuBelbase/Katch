@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
+import '../services/alarm_permissions_service.dart';
 import '../theme.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -11,14 +13,46 @@ class SettingsScreen extends StatefulWidget {
   _SettingsScreenState createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   User? _user;
   bool _isLoading = false;
+  bool _fullScreenAllowed = true;
+  bool _overlayAllowed = false;
+  bool _batteryUnrestricted = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _user = Supabase.instance.client.auth.currentUser;
+    _refreshAlarmPermissions();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshAlarmPermissions();
+    }
+  }
+
+  Future<void> _refreshAlarmPermissions() async {
+    if (!Platform.isAndroid) return;
+    final fullScreen = await AlarmPermissionsService.canUseFullScreenIntent();
+    final overlay = await AlarmPermissionsService.canDrawOverlays();
+    final battery = await AlarmPermissionsService.isIgnoringBatteryOptimizations();
+    if (!mounted) return;
+    setState(() {
+      _fullScreenAllowed = fullScreen;
+      _overlayAllowed = overlay;
+      _batteryUnrestricted = battery;
+    });
   }
 
   Future<void> _updateField(String field, String currentValue, Future<void> Function(String) onUpdate) async {
@@ -263,6 +297,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                   ),
                 ),
+                if (Platform.isAndroid) ...[
+                  const SizedBox(height: 24),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8.0),
+                    child: Text(
+                      'Alarms & Lock Screen',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                  Card(
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: Icon(
+                            Icons.fullscreen_rounded,
+                            color: _fullScreenAllowed ? AppTheme.success : AppTheme.warning,
+                          ),
+                          title: const Text('Full-Screen Alarms'),
+                          subtitle: Text(
+                            _fullScreenAllowed
+                                ? 'Allowed — alarms wake your locked screen'
+                                : 'Required so alarms turn on your screen when locked',
+                          ),
+                          trailing: Text(
+                            _fullScreenAllowed ? 'Allowed' : 'Enable',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: _fullScreenAllowed ? AppTheme.success : AppTheme.warning,
+                            ),
+                          ),
+                          onTap: () => AlarmPermissionsService.openFullScreenIntentSettings(),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.layers_outlined,
+                            color: _overlayAllowed ? AppTheme.success : Theme.of(context).hintColor,
+                          ),
+                          title: const Text('Show Over Other Apps (Optional)'),
+                          subtitle: Text(
+                            _overlayAllowed
+                                ? 'Allowed — alarm screen pops up even in other apps'
+                                : 'Optional — pop the alarm screen over other apps. On Android 13+, first tap App Info → ⋮ → Allow restricted settings.',
+                          ),
+                          trailing: Text(
+                            _overlayAllowed ? 'Allowed' : 'Enable',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: _overlayAllowed
+                                  ? AppTheme.success
+                                  : Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                          onTap: () => AlarmPermissionsService.openOverlaySettings(),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.battery_saver_rounded,
+                            color: _batteryUnrestricted ? AppTheme.success : Theme.of(context).hintColor,
+                          ),
+                          title: const Text('Unrestricted Battery (Optional)'),
+                          subtitle: Text(
+                            _batteryUnrestricted
+                                ? 'Allowed — alarms run reliably in background'
+                                : 'Optional — helps prevent delayed alarms on strict battery-saving phones',
+                          ),
+                          trailing: Text(
+                            _batteryUnrestricted ? 'Allowed' : 'Enable',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: _batteryUnrestricted
+                                  ? AppTheme.success
+                                  : Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                          onTap: () =>
+                              AlarmPermissionsService.openBatteryOptimizationSettings(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
     );

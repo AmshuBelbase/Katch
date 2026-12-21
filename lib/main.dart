@@ -24,6 +24,7 @@ import 'screens/chat_screen.dart';
 import 'screens/reminders_screen.dart';
 import 'screens/transactions_screen.dart';
 import 'screens/alarm_ring_screen.dart';
+import 'services/alarm_permissions_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:showcaseview/showcaseview.dart';
 import 'tutorial_keys.dart';
@@ -174,9 +175,11 @@ class DashboardShellState extends State<DashboardShell>
   bool _isTutorialTransitioning = false;
   StreamSubscription<AlarmSet>? _alarmRingingSub;
   int? _activeAlarmScreenId;
+  VoidCallback? _refreshAlarmPermDialog;
 
   @override
   void dispose() {
+    _refreshAlarmPermDialog = null;
     _alarmRingingSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -191,6 +194,7 @@ class DashboardShellState extends State<DashboardShell>
       api.fetchMemories();
       api.fetchTransactions();
       api.fetchNotifications();
+      _refreshAlarmPermDialog?.call();
     }
   }
 
@@ -540,6 +544,8 @@ class DashboardShellState extends State<DashboardShell>
         });
   }
 
+  bool _hasPromptedAlarmPerm = false;
+
   void _setupAlarmListener() {
     _alarmRingingSub?.cancel();
     _alarmRingingSub = Alarm.ringing.listen((alarmSet) {
@@ -550,9 +556,101 @@ class DashboardShellState extends State<DashboardShell>
       }
       final currentAlarm = alarmSet.alarms.first;
       print("Alarm ringing: ${currentAlarm.id}");
+      final appState = WidgetsBinding.instance.lifecycleState;
+      final isForeground = appState == AppLifecycleState.resumed;
+      if (!isForeground) {
+        // App is backgrounded or phone is in another app: try launching the native
+        // AlarmRingActivity directly (works over other apps if overlay permission is granted,
+        // and Android also opens it via ACTION_RING full-screen intent when locked).
+        AlarmPermissionsService.canDrawOverlays().then((canOverlay) {
+          if (canOverlay) {
+            AlarmPermissionsService.launchAlarmRingActivity(currentAlarm);
+          }
+        });
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _openAlarmRingScreen(currentAlarm);
+      });
+    });
+
+    _checkFullScreenAlarmPermission();
+  }
+
+  Future<void> _checkFullScreenAlarmPermission() async {
+    if (_hasPromptedAlarmPerm) return;
+    _hasPromptedAlarmPerm = true;
+    final fullScreen = await AlarmPermissionsService.canUseFullScreenIntent();
+    if (fullScreen || !mounted) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final dismissedAt = prefs.getInt('alarm_perms_prompt_dismissed_at') ?? 0;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    // Re-prompt at most once per day if dismissed while Full-Screen Alarms is still off
+    if (nowMs - dismissedAt < const Duration(hours: 24).inMilliseconds) return;
+
+    bool fsAllowed = fullScreen;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        barrierDismissible: true,
+        builder: (dialogCtx) {
+          return StatefulBuilder(
+            builder: (ctx, setDialogState) {
+              _refreshAlarmPermDialog = () async {
+                final newFs = await AlarmPermissionsService.canUseFullScreenIntent();
+                if (!dialogCtx.mounted) return;
+                setDialogState(() {
+                  fsAllowed = newFs;
+                });
+              };
+
+              return AlertDialog(
+                title: Row(
+                  children: [
+                    Icon(
+                      fsAllowed ? Icons.check_circle_rounded : Icons.alarm_on_rounded,
+                      color: fsAllowed ? AppTheme.success : AppTheme.warning,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(child: Text('Enable Full-Screen Alarms')),
+                  ],
+                ),
+                content: Text(
+                  fsAllowed
+                      ? 'Full-Screen Alarms is enabled! Alarms will now wake your locked screen with Stop & Snooze buttons.'
+                      : 'Turn on "Full-screen notifications" so Katch alarms wake your locked screen and show Stop & Snooze buttons right away.\n\n'
+                        'You can also find optional overlay and battery settings under Settings → Alarms & Lock Screen.',
+                  style: const TextStyle(fontSize: 13.5),
+                ),
+                actions: [
+                  if (!fsAllowed)
+                    TextButton(
+                      onPressed: () async {
+                        await prefs.setInt('alarm_perms_prompt_dismissed_at', nowMs);
+                        if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                      },
+                      child: const Text('Later'),
+                    ),
+                  ElevatedButton(
+                    onPressed: () {
+                      if (fsAllowed) {
+                        Navigator.pop(dialogCtx);
+                      } else {
+                        AlarmPermissionsService.openFullScreenIntentSettings();
+                      }
+                    },
+                    child: Text(fsAllowed ? 'Done' : 'Enable'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ).whenComplete(() {
+        _refreshAlarmPermDialog = null;
       });
     });
   }
