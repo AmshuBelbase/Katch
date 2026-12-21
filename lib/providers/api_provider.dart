@@ -9,8 +9,9 @@ import 'package:home_widget/home_widget.dart';
 import '../utils/widget_sync_helper.dart';
 
 class ApiProvider extends ChangeNotifier {
-  Map<String, String> get _headers {
-    final token = Supabase.instance.client.auth.currentSession?.accessToken;
+  Future<String?>? _refreshTokenFuture;
+
+  Map<String, String> _buildHeaders(String? token) {
     return {
       'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
@@ -18,13 +19,87 @@ class ApiProvider extends ChangeNotifier {
     };
   }
 
+  Future<String?> _refreshAccessToken() {
+    final inFlight = _refreshTokenFuture;
+    if (inFlight != null) return inFlight;
+
+    final future = () async {
+      try {
+        final response = await Supabase.instance.client.auth.refreshSession();
+        return response.session?.accessToken ??
+            Supabase.instance.client.auth.currentSession?.accessToken;
+      } catch (e) {
+        debugPrint('Failed to refresh Supabase session: $e');
+        return Supabase.instance.client.auth.currentSession?.accessToken;
+      } finally {
+        _refreshTokenFuture = null;
+      }
+    }();
+
+    _refreshTokenFuture = future;
+    return future;
+  }
+
+  Future<String?> _ensureValidAccessToken() async {
+    final session = Supabase.instance.client.auth.currentSession;
+    if (session == null) return null;
+    if (session.isExpired) {
+      return await _refreshAccessToken();
+    }
+    return session.accessToken;
+  }
+
+  Future<String?> _resolveRefreshedToken(String? usedToken) async {
+    final currentSession = Supabase.instance.client.auth.currentSession;
+    if (currentSession == null) return null;
+    if (currentSession.accessToken != usedToken && !currentSession.isExpired) {
+      return currentSession.accessToken;
+    }
+    return await _refreshAccessToken();
+  }
+
+  Future<http.Response> _authorizedRequest(
+    Future<http.Response> Function(Map<String, String> headers) sendRequest,
+  ) async {
+    final token = await _ensureValidAccessToken();
+    var response = await sendRequest(_buildHeaders(token));
+    if (response.statusCode == 401 &&
+        Supabase.instance.client.auth.currentSession != null) {
+      final freshToken = await _resolveRefreshedToken(token);
+      if (freshToken != null && freshToken != token) {
+        response = await sendRequest(_buildHeaders(freshToken));
+      }
+    }
+    return response;
+  }
+
   String? get currentSessionToken => Supabase.instance.client.auth.currentSession?.accessToken;
 
-  void _addAuthToMultipart(http.MultipartRequest request) {
-    final token = Supabase.instance.client.auth.currentSession?.accessToken;
-    if (token != null) {
-      request.headers['Authorization'] = 'Bearer $token';
+  Future<http.StreamedResponse> _authorizedMultipartUpload(
+    Uri uri,
+    String filePath,
+  ) async {
+    Future<http.StreamedResponse> sendOnce(String? token) async {
+      final request = http.MultipartRequest('POST', uri);
+      if (token != null) {
+        request.headers['Authorization'] = 'Bearer $token';
+      }
+      request.files.add(await http.MultipartFile.fromPath('file', filePath));
+      request.fields['timezone_offset'] = _getTimezoneOffset();
+      return request.send().timeout(const Duration(seconds: 30));
     }
+
+    final token = await _ensureValidAccessToken();
+    var response = await sendOnce(token);
+    if (response.statusCode == 401 &&
+        Supabase.instance.client.auth.currentSession != null) {
+      await response.stream.drain();
+      final freshToken = await _resolveRefreshedToken(token);
+      if (freshToken != null && freshToken != token) {
+        response = await sendOnce(freshToken);
+      }
+    }
+    return response;
   }
 
   // Use 10.0.2.2 for Android emulators, otherwise 127.0.0.1
@@ -129,8 +204,8 @@ class ApiProvider extends ChangeNotifier {
     }
     notifyListeners();
     
-    // Only fetch data if we have an active auth session
-    final token = Supabase.instance.client.auth.currentSession?.accessToken;
+    // Only fetch data if we have an active auth session (refreshing expired token first)
+    final token = await _ensureValidAccessToken();
     if (token != null) {
       connectionStatus = "Syncing your memory vault...";
       notifyListeners();
@@ -178,10 +253,12 @@ class ApiProvider extends ChangeNotifier {
     await initFuture;
     _setLoading(true);
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/reminders/bulk-update-timezone'),
-        headers: _headers,
-        body: json.encode({'new_timezone_offset': newTimezoneOffset}),
+      final response = await _authorizedRequest(
+        (headers) => http.post(
+          Uri.parse('$baseUrl/reminders/bulk-update-timezone'),
+          headers: headers,
+          body: json.encode({'new_timezone_offset': newTimezoneOffset}),
+        ),
       );
       if (response.statusCode == 200) {
         final prefs = await SharedPreferences.getInstance();
@@ -222,12 +299,10 @@ class ApiProvider extends ChangeNotifier {
     await initFuture;
     _setLoading(true);
     Future<String?> attemptUpload() async {
-      var request = http.MultipartRequest('POST', Uri.parse('$baseUrl/memory'));
-      _addAuthToMultipart(request);
-      request.files.add(await http.MultipartFile.fromPath('file', filePath));
-      request.fields['timezone_offset'] = _getTimezoneOffset();
-      
-      var response = await request.send().timeout(const Duration(seconds: 30));
+      var response = await _authorizedMultipartUpload(
+        Uri.parse('$baseUrl/memory'),
+        filePath,
+      );
       if (response.statusCode == 200) {
         var responseData = await response.stream.bytesToString();
         var jsonResponse = json.decode(responseData);
@@ -275,7 +350,9 @@ class ApiProvider extends ChangeNotifier {
 
   Future<void> _fetchExpenseCategoriesInternal() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/expense_categories'), headers: _headers);
+      final response = await _authorizedRequest(
+        (headers) => http.get(Uri.parse('$baseUrl/expense_categories'), headers: headers),
+      );
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         expenseCategories = data['categories'] ?? [];
@@ -288,10 +365,12 @@ class ApiProvider extends ChangeNotifier {
 
   Future<Map<String, dynamic>> addExpenseCategory(String name) async {
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/expense_categories'),
-        headers: _headers,
-        body: json.encode({'name': name}),
+      final response = await _authorizedRequest(
+        (headers) => http.post(
+          Uri.parse('$baseUrl/expense_categories'),
+          headers: headers,
+          body: json.encode({'name': name}),
+        ),
       );
       final data = json.decode(response.body);
       if (response.statusCode == 200) {
@@ -309,9 +388,11 @@ class ApiProvider extends ChangeNotifier {
 
   Future<Map<String, dynamic>> deleteExpenseCategory(String name) async {
     try {
-      final response = await http.delete(
-        Uri.parse('$baseUrl/expense_categories/$name'),
-        headers: _headers,
+      final response = await _authorizedRequest(
+        (headers) => http.delete(
+          Uri.parse('$baseUrl/expense_categories/$name'),
+          headers: headers,
+        ),
       );
       final data = json.decode(response.body);
       if (response.statusCode == 200) {
@@ -329,9 +410,11 @@ class ApiProvider extends ChangeNotifier {
   Future<void> _fetchMemoriesInternal() async {
     try {
       // Stage 1: Fetch recent 40 memories for fast startup / first paint
-      final response = await http.get(
-        Uri.parse('$baseUrl/memories?limit=40&offset=0'),
-        headers: _headers,
+      final response = await _authorizedRequest(
+        (headers) => http.get(
+          Uri.parse('$baseUrl/memories?limit=40&offset=0'),
+          headers: headers,
+        ),
       );
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
@@ -357,9 +440,11 @@ class ApiProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final response = await http.get(
-        Uri.parse('$baseUrl/memories?offset=$offset'),
-        headers: _headers,
+      final response = await _authorizedRequest(
+        (headers) => http.get(
+          Uri.parse('$baseUrl/memories?offset=$offset'),
+          headers: headers,
+        ),
       );
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
@@ -386,10 +471,12 @@ class ApiProvider extends ChangeNotifier {
   Future<Map<String, dynamic>> forceExtractReminder(String memoryId) async {
     await initFuture;
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/memories/$memoryId/extract-reminder'),
-        headers: _headers,
-        body: json.encode({'timezone_offset': _getTimezoneOffset()}),
+      final response = await _authorizedRequest(
+        (headers) => http.post(
+          Uri.parse('$baseUrl/memories/$memoryId/extract-reminder'),
+          headers: headers,
+          body: json.encode({'timezone_offset': _getTimezoneOffset()}),
+        ),
       );
       final data = json.decode(response.body);
       if (response.statusCode == 200 && data['status'] == 'success') {
@@ -408,9 +495,11 @@ class ApiProvider extends ChangeNotifier {
   Future<Map<String, dynamic>> forceExtractFinance(String memoryId) async {
     await initFuture;
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/memories/$memoryId/extract-finance'),
-        headers: _headers,
+      final response = await _authorizedRequest(
+        (headers) => http.post(
+          Uri.parse('$baseUrl/memories/$memoryId/extract-finance'),
+          headers: headers,
+        ),
       );
       final data = json.decode(response.body);
       if (response.statusCode == 200 && data['status'] == 'success') {
@@ -427,10 +516,12 @@ class ApiProvider extends ChangeNotifier {
   Future<void> registerFcmToken(String token) async {
     await initFuture;
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/fcm-token'),
-        headers: _headers,
-        body: json.encode({'token': token, 'timezone_offset': _getTimezoneOffset()}),
+      final response = await _authorizedRequest(
+        (headers) => http.post(
+          Uri.parse('$baseUrl/fcm-token'),
+          headers: headers,
+          body: json.encode({'token': token, 'timezone_offset': _getTimezoneOffset()}),
+        ),
       );
       if (response.statusCode != 200) {
         print('Failed to register FCM token: ${response.body}');
@@ -443,10 +534,12 @@ class ApiProvider extends ChangeNotifier {
   Future<void> removeFcmToken(String token) async {
     await initFuture;
     try {
-      final response = await http.delete(
-        Uri.parse('$baseUrl/fcm-token'),
-        headers: _headers,
-        body: json.encode({'token': token, 'timezone_offset': _getTimezoneOffset()}),
+      final response = await _authorizedRequest(
+        (headers) => http.delete(
+          Uri.parse('$baseUrl/fcm-token'),
+          headers: headers,
+          body: json.encode({'token': token, 'timezone_offset': _getTimezoneOffset()}),
+        ),
       );
       if (response.statusCode != 200) {
         print('Failed to remove FCM token: ${response.body}');
@@ -460,12 +553,10 @@ class ApiProvider extends ChangeNotifier {
     await initFuture;
     _setLoading(true);
     Future<String?> attemptUpload() async {
-      var request = http.MultipartRequest('POST', Uri.parse('$baseUrl/transcribe'));
-      _addAuthToMultipart(request);
-      request.files.add(await http.MultipartFile.fromPath('file', filePath));
-      request.fields['timezone_offset'] = _getTimezoneOffset();
-      
-      var response = await request.send().timeout(const Duration(seconds: 30));
+      var response = await _authorizedMultipartUpload(
+        Uri.parse('$baseUrl/transcribe'),
+        filePath,
+      );
       if (response.statusCode == 200) {
         var responseData = await response.stream.bytesToString();
         var jsonResponse = json.decode(responseData);
@@ -497,18 +588,30 @@ class ApiProvider extends ChangeNotifier {
     return null;
   }
 
+  String _extractErrorDetail(http.Response response, String fallback) {
+    try {
+      final decoded = json.decode(response.body);
+      if (decoded is Map && decoded['detail'] != null) {
+        return decoded['detail'].toString();
+      }
+    } catch (_) {}
+    return '$fallback (HTTP ${response.statusCode})';
+  }
+
   Future<String?> createTextMemory(String text, {String source = 'text'}) async {
     await initFuture;
     _setLoading(true);
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/memory/text'),
-        headers: _headers,
-        body: json.encode({
-          'text': text, 
-          'source': source,
-          'timezone_offset': _getTimezoneOffset()
-        }),
+      final response = await _authorizedRequest(
+        (headers) => http.post(
+          Uri.parse('$baseUrl/memory/text'),
+          headers: headers,
+          body: json.encode({
+            'text': text,
+            'source': source,
+            'timezone_offset': _getTimezoneOffset()
+          }),
+        ),
       );
       if (response.statusCode == 200) {
         var jsonResponse = json.decode(response.body);
@@ -521,7 +624,8 @@ class ApiProvider extends ChangeNotifier {
         notifyListeners();
         return jsonResponse['database_id']?.toString();
       }
-      error = "Failed to save memory";
+      error = _extractErrorDetail(response, 'Failed to save memory');
+      debugPrint('createTextMemory failed: $error');
       return null;
     } catch (e) {
       error = e.toString();
@@ -574,13 +678,15 @@ class ApiProvider extends ChangeNotifier {
     await initFuture;
     _setLoading(true);
     try {
-      final response = await http.put(
-        Uri.parse('$baseUrl/memory/$id'),
-        headers: _headers,
-        body: json.encode({
-          'text': newText,
-          'timezone_offset': _getTimezoneOffset()
-        }),
+      final response = await _authorizedRequest(
+        (headers) => http.put(
+          Uri.parse('$baseUrl/memory/$id'),
+          headers: headers,
+          body: json.encode({
+            'text': newText,
+            'timezone_offset': _getTimezoneOffset()
+          }),
+        ),
       );
       if (response.statusCode == 200) {
         // Just update the text locally to avoid fetching all memories
@@ -589,6 +695,8 @@ class ApiProvider extends ChangeNotifier {
         notifyListeners();
         return true;
       }
+      error = _extractErrorDetail(response, 'Failed to update memory');
+      debugPrint('updateMemory failed: $error');
       return false;
     } catch (e) {
       error = e.toString();
@@ -602,7 +710,9 @@ class ApiProvider extends ChangeNotifier {
     await initFuture;
     _setLoading(true);
     try {
-      final response = await http.delete(Uri.parse('$baseUrl/memory/$id'), headers: _headers);
+      final response = await _authorizedRequest(
+        (headers) => http.delete(Uri.parse('$baseUrl/memory/$id'), headers: headers),
+      );
       if (response.statusCode == 200) {
         // The optimistic update already deleted it locally, no need to fetch
         return true;
@@ -620,10 +730,12 @@ class ApiProvider extends ChangeNotifier {
     await initFuture;
     _setLoading(true);
     try {
-      final response = await http.delete(
-        Uri.parse('$baseUrl/memories'),
-        headers: _headers,
-        body: json.encode({'ids': ids}),
+      final response = await _authorizedRequest(
+        (headers) => http.delete(
+          Uri.parse('$baseUrl/memories'),
+          headers: headers,
+          body: json.encode({'ids': ids}),
+        ),
       );
       if (response.statusCode == 200) {
         return true;
@@ -648,10 +760,12 @@ class ApiProvider extends ChangeNotifier {
     }
 
     try {
-      final response = await http.put(
-        Uri.parse('$baseUrl/memory/$id/star'),
-        headers: _headers,
-        body: json.encode({'is_starred': isStarred}),
+      final response = await _authorizedRequest(
+        (headers) => http.put(
+          Uri.parse('$baseUrl/memory/$id/star'),
+          headers: headers,
+          body: json.encode({'is_starred': isStarred}),
+        ),
       );
       
       if (response.statusCode == 200) {
@@ -685,7 +799,9 @@ class ApiProvider extends ChangeNotifier {
 
   Future<void> _fetchRemindersInternal() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/reminders'), headers: _headers);
+      final response = await _authorizedRequest(
+        (headers) => http.get(Uri.parse('$baseUrl/reminders'), headers: headers),
+      );
       if (response.statusCode == 200) {
         reminders = json.decode(response.body);
         final prefs = await SharedPreferences.getInstance();
@@ -717,14 +833,16 @@ class ApiProvider extends ChangeNotifier {
     }
     
     try {
-      final response = await http.put(
-        Uri.parse('$baseUrl/reminders/$id'),
-        headers: _headers,
-        body: json.encode({
-          'is_completed': isCompleted,
-          'status': status,
-          'timezone_offset': _getTimezoneOffset()
-        }),
+      final response = await _authorizedRequest(
+        (headers) => http.put(
+          Uri.parse('$baseUrl/reminders/$id'),
+          headers: headers,
+          body: json.encode({
+            'is_completed': isCompleted,
+            'status': status,
+            'timezone_offset': _getTimezoneOffset()
+          }),
+        ),
       );
       if (response.statusCode == 200) {
         if (isCompleted && reminders[index]['recurrence_rule'] != null) {
@@ -764,7 +882,9 @@ class ApiProvider extends ChangeNotifier {
 
   Future<void> _fetchTransactionsInternal() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/transactions'), headers: _headers);
+      final response = await _authorizedRequest(
+        (headers) => http.get(Uri.parse('$baseUrl/transactions'), headers: headers),
+      );
       if (response.statusCode == 200) {
         transactions = json.decode(response.body);
         final prefs = await SharedPreferences.getInstance();
@@ -783,7 +903,9 @@ class ApiProvider extends ChangeNotifier {
   // --- CHAT ---
   Future<void> fetchChatStatus() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/chat/status'), headers: _headers);
+      final response = await _authorizedRequest(
+        (headers) => http.get(Uri.parse('$baseUrl/chat/status'), headers: headers),
+      );
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         remainingChats = data['remaining_chats'] ?? 15;
@@ -801,7 +923,12 @@ class ApiProvider extends ChangeNotifier {
 
     try {
       final offset = Uri.encodeComponent(_getTimezoneOffset());
-      final response = await http.get(Uri.parse('$baseUrl/chat?q=${Uri.encodeComponent(message)}&timezone_offset=$offset'), headers: _headers);
+      final response = await _authorizedRequest(
+        (headers) => http.get(
+          Uri.parse('$baseUrl/chat?q=${Uri.encodeComponent(message)}&timezone_offset=$offset'),
+          headers: headers,
+        ),
+      );
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         chatHistory.add({"sender": "ai", "text": data['answer']});
@@ -832,7 +959,9 @@ class ApiProvider extends ChangeNotifier {
     }
 
     try {
-      final response = await http.delete(Uri.parse('$baseUrl/reminders/$id'), headers: _headers);
+      final response = await _authorizedRequest(
+        (headers) => http.delete(Uri.parse('$baseUrl/reminders/$id'), headers: headers),
+      );
       if (response.statusCode == 200) {
         // success
         return true;
@@ -871,7 +1000,9 @@ class ApiProvider extends ChangeNotifier {
     }
 
     try {
-      final response = await http.delete(Uri.parse('$baseUrl/transactions/$id'), headers: _headers);
+      final response = await _authorizedRequest(
+        (headers) => http.delete(Uri.parse('$baseUrl/transactions/$id'), headers: headers),
+      );
       if (response.statusCode == 200) {
         // success
         return true;
@@ -897,10 +1028,12 @@ class ApiProvider extends ChangeNotifier {
     await initFuture;
     _setLoading(true);
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/reminders/manual'),
-        headers: _headers,
-        body: json.encode(data)
+      final response = await _authorizedRequest(
+        (headers) => http.post(
+          Uri.parse('$baseUrl/reminders/manual'),
+          headers: headers,
+          body: json.encode(data),
+        ),
       );
       if (response.statusCode == 200) {
         await fetchReminders();
@@ -919,10 +1052,12 @@ class ApiProvider extends ChangeNotifier {
     await initFuture;
     _setLoading(true);
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/transactions/manual'),
-        headers: _headers,
-        body: json.encode(data)
+      final response = await _authorizedRequest(
+        (headers) => http.post(
+          Uri.parse('$baseUrl/transactions/manual'),
+          headers: headers,
+          body: json.encode(data),
+        ),
       );
       if (response.statusCode == 200) {
         await fetchTransactions();
@@ -967,27 +1102,117 @@ class ApiProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const Duration overdueAlarmGraceWindow = Duration(minutes: 60);
+  static const Duration overdueAlarmInterval = Duration(hours: 6);
+  static const Duration overdueAlarmMaxAge = Duration(days: 7);
+
+  int _alarmIdForReminder(dynamic reminderId) =>
+      reminderId.toString().hashCode.abs() % 100000;
+
+  DateTime? _parseDueLocal(dynamic dueRaw) {
+    if (dueRaw == null) return null;
+    try {
+      DateTime dueUtc = DateTime.parse(dueRaw.toString());
+      if (!dueUtc.isUtc) dueUtc = DateTime.parse('${dueRaw.toString()}Z');
+      return dueUtc.toLocal();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> syncAlarms() => _syncAlarms();
+
+  Future<void> snoozeAlarm(Map<String, dynamic> reminder) async {
+    if (reminder['is_completed'] == true) return;
+    final status = reminder['status'];
+    if (status != 'phone' && status != 'both') return;
+    if (reminder['recurrence_rule'] != null) return;
+
+    final dueLocal = _parseDueLocal(reminder['due_datetime']);
+    if (dueLocal == null || dueLocal.year >= 2099) return;
+
+    final now = DateTime.now();
+    final overdueCutoff = dueLocal.add(overdueAlarmMaxAge);
+    final nextAlarmTime = now.add(overdueAlarmInterval);
+    if (!nextAlarmTime.isBefore(overdueCutoff)) return;
+
+    final id = _alarmIdForReminder(reminder['id']);
+    await Alarm.set(
+      alarmSettings: AlarmSettings(
+        id: id,
+        dateTime: nextAlarmTime,
+        assetAudioPath: 'assets/alarm.mp3',
+        loopAudio: true,
+        vibrate: true,
+        volumeSettings: VolumeSettings.fade(
+          volume: 0.8,
+          fadeDuration: const Duration(seconds: 3),
+        ),
+        notificationSettings: NotificationSettings(
+          title: 'Katch Overdue Reminder',
+          body: '${reminder['task_name'] ?? 'Task overdue!'} (Overdue)',
+        ),
+        warningNotificationOnKill: Platform.isIOS,
+      ),
+    );
+  }
+
   Future<void> _syncAlarms() async {
     final activeAlarms = await Alarm.getAlarms();
-    final activeAlarmIds = activeAlarms.map((a) => a.id).toSet();
+    final activeAlarmsById = {for (final a in activeAlarms) a.id: a};
     final validAlarmIds = <int>{};
+    final now = DateTime.now();
     
     for (var r in reminders) {
       if (r['is_completed'] == true) continue;
       
       if (r['status'] == 'phone' || r['status'] == 'both') {
-        DateTime dueUtc = DateTime.parse(r['due_datetime']);
-        if (!dueUtc.isUtc) dueUtc = DateTime.parse('${r['due_datetime']}Z');
-        DateTime dueLocal = dueUtc.toLocal();
+        final dueLocal = _parseDueLocal(r['due_datetime']);
+        if (dueLocal == null || dueLocal.year >= 2099) continue;
+
+        DateTime? targetAlarmTime;
+        bool isOverdueAlarm = false;
+
+        if (dueLocal.isAfter(now)) {
+          targetAlarmTime = dueLocal;
+        } else if (r['recurrence_rule'] == null) {
+          // Non-recurring overdue task: start 6h recurring alarms after the 60m push window,
+          // and stop completely once 7 days overdue.
+          final overdueStart = dueLocal.add(overdueAlarmGraceWindow);
+          final overdueCutoff = dueLocal.add(overdueAlarmMaxAge);
+
+          if (now.isBefore(overdueCutoff)) {
+            DateTime nextAlarmTime;
+            if (now.isBefore(overdueStart)) {
+              nextAlarmTime = overdueStart;
+            } else {
+              final minutesSinceStart = now.difference(overdueStart).inMinutes;
+              final cyclesElapsed =
+                  (minutesSinceStart ~/ overdueAlarmInterval.inMinutes) + 1;
+              nextAlarmTime = overdueStart.add(
+                Duration(minutes: cyclesElapsed * overdueAlarmInterval.inMinutes),
+              );
+            }
+
+            if (nextAlarmTime.isBefore(overdueCutoff)) {
+              targetAlarmTime = nextAlarmTime;
+              isOverdueAlarm = true;
+            }
+          }
+        }
         
-        if (dueLocal.isAfter(DateTime.now()) && dueLocal.year < 2099) {
-          int id = r['id'].toString().hashCode.abs() % 100000;
+        if (targetAlarmTime != null) {
+          int id = _alarmIdForReminder(r['id']);
           validAlarmIds.add(id);
+
+          final existing = activeAlarmsById[id];
+          final hasValidFutureAlarm =
+              existing != null && existing.dateTime.isAfter(now);
           
-          if (!activeAlarmIds.contains(id)) {
+          if (!hasValidFutureAlarm) {
             final alarmSettings = AlarmSettings(
               id: id,
-              dateTime: dueLocal,
+              dateTime: targetAlarmTime,
               assetAudioPath: 'assets/alarm.mp3',
               loopAudio: true,
               vibrate: true,
@@ -996,8 +1221,10 @@ class ApiProvider extends ChangeNotifier {
                 fadeDuration: const Duration(seconds: 3),
               ),
               notificationSettings: NotificationSettings(
-                title: 'Katch Reminder',
-                body: r['task_name'] ?? 'Task due!',
+                title: isOverdueAlarm ? 'Katch Overdue Reminder' : 'Katch Reminder',
+                body: isOverdueAlarm
+                    ? '${r['task_name'] ?? 'Task overdue!'} (Overdue)'
+                    : (r['task_name'] ?? 'Task due!'),
               ),
               warningNotificationOnKill: Platform.isIOS,
             );
@@ -1007,7 +1234,7 @@ class ApiProvider extends ChangeNotifier {
       }
     }
     
-    for (var alarmId in activeAlarmIds) {
+    for (var alarmId in activeAlarmsById.keys) {
       if (!validAlarmIds.contains(alarmId)) {
         await Alarm.stop(alarmId);
       }

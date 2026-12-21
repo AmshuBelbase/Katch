@@ -1,3 +1,15 @@
+What's New in v1.2.1:
+
+• Smarter Overdue Reminders & 6-Hour Alarms: Non-recurring reminders now send one clear overdue push alert within the first 60 minutes (showing exact overdue time) instead of repeating endlessly. After 60 minutes, on-device alarms take over every 6 hours for up to 7 days, with a new "Snooze 6h" option right alongside "Stop & Complete".
+
+• Seamless Session Auto-Refresh: Your session now refreshes automatically before requests and retries expired-token calls in the background—eliminating unexpected auth errors during voice uploads, note edits, and syncing.
+
+• More Reliable AI Notifications: Push alerts, Daily Drops, and feature highlights now use a faster, dedicated AI pipeline so notifications always arrive on time even during peak usage.
+
+• Fixed Weekly Feature Highlights: Resolved an issue that prevented weekly feature spotlights from sending outside morning hours. Spotlights now use dynamic scheduling so you receive each tip once without missed alerts or duplicates.
+
+• Stability & Error-Handling Improvements: Clearer server error feedback and tighter validation make saving, updating, and searching your memories even more dependable.
+
 What's New in v1.1.9:
 
 • Progressive Notes Loading: Experience instant startup with two-stage sync—your most recent notes and activity chart appear immediately, while older memories load smoothly in the background without freezing the UI.

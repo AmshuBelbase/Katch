@@ -506,6 +506,21 @@ class DashboardShellState extends State<DashboardShell>
     Alarm.ringStream.stream.listen((alarmSettings) {
       print("Alarm ringing: ${alarmSettings.id}");
       if (mounted) {
+        final apiProvider = Provider.of<ApiProvider>(
+          context,
+          listen: false,
+        );
+        Map<String, dynamic>? matchedReminder;
+        for (var r in apiProvider.reminders) {
+          if (r['id'].toString().hashCode.abs() % 100000 ==
+              alarmSettings.id) {
+            matchedReminder = Map<String, dynamic>.from(r);
+            break;
+          }
+        }
+        final isNonRecurring =
+            matchedReminder != null && matchedReminder['recurrence_rule'] == null;
+
         setState(() => _currentIndex = 3);
         showDialog(
           context: context,
@@ -517,34 +532,24 @@ class DashboardShellState extends State<DashboardShell>
                   : "A scheduled reminder is due!",
             ),
             actions: [
+              if (isNonRecurring)
+                TextButton(
+                  onPressed: () async {
+                    await Alarm.stop(alarmSettings.id);
+                    Navigator.pop(context);
+                    await apiProvider.snoozeAlarm(matchedReminder!);
+                  },
+                  child: const Text("Snooze 6h"),
+                ),
               TextButton(
                 onPressed: () async {
                   await Alarm.stop(alarmSettings.id);
                   Navigator.pop(context);
 
-                  // Find the reminder ID associated with this local alarm ID
-                  final apiProvider = Provider.of<ApiProvider>(
-                    context,
-                    listen: false,
-                  );
-                  String? reminderId;
-                  for (var r in apiProvider.reminders) {
-                    if (r['id'].toString().hashCode.abs() % 100000 ==
-                        alarmSettings.id) {
-                      reminderId = r['id'];
-                      break;
-                    }
-                  }
-
-                  if (reminderId != null) {
-                    // Find the existing status to pass to updateReminderSettings
-                    String existingStatus = 'pending';
-                    for (var r in apiProvider.reminders) {
-                      if (r['id'] == reminderId) {
-                        existingStatus = r['status'] ?? 'pending';
-                        break;
-                      }
-                    }
+                  if (matchedReminder != null) {
+                    final reminderId = matchedReminder['id'];
+                    final existingStatus =
+                        matchedReminder['status'] ?? 'pending';
                     await apiProvider.updateReminderSettings(
                       reminderId,
                       true,
@@ -552,7 +557,7 @@ class DashboardShellState extends State<DashboardShell>
                     );
                   }
                 },
-                child: const Text("Stop Alarm"),
+                child: Text(isNonRecurring ? "Stop & Complete" : "Stop Alarm"),
               ),
             ],
           ),
