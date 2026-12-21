@@ -25,8 +25,8 @@ version: 1.2.4+24
 # right now, notes.txt contains Update Screen Message, edit it to show Message of the new update
 
 # last update git hash: 
-# voice_memory_app: 55c54d28bfaf64557b5e818bce6d7c7a0d9d4e50
-# memory_backend: 2a20004bc88042755325451f3582061f69296e1b
+# voice_memory_app: 27716fc22ec6003fd2218a5bf1814a765717d7b0
+# memory_backend: 86919d8c8481203db1d1ae68cb9fb7a26a121c41
 
 # go through changes made and prepare new message and write on that text file. on same format as of now
 

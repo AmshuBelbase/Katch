@@ -20,12 +20,18 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
   late TabController _tabController;
 
   // Global summary/filter state
-  int _selectedDays = 30;
+  int _selectedDays = 7;
   String? _selectedUserId; // null = all, 'system' = null user_id rows
   bool _isLoadingSummary = true;
   String? _summaryError;
   Map<String, dynamic>? _summary;
   List<Map<String, dynamic>> _usersFilter = [];
+  int _usersFilterSpanDays = -1; // Track broadest loaded range (0 = All = highest)
+
+  // Client-side summary cache & background prefetch state
+  final Map<String, Map<String, dynamic>> _summaryCache = {};
+  final Map<String, Future<Map<String, dynamic>>> _inFlightSummaries = {};
+  int _prefetchGeneration = 0;
 
   // Daily chart series toggles
   bool _showTotalSeries = true;
@@ -91,6 +97,7 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
 
   @override
   void dispose() {
+    _prefetchGeneration++;
     _searchDebounce?.cancel();
     _searchController.dispose();
     _logsScrollController.removeListener(_onLogsScroll);
@@ -110,31 +117,150 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
     }
   }
 
-  Future<void> _fetchSummary({bool refresh = false}) async {
+  String _summaryKey(int days, String? userId) => '$days|${userId ?? ''}';
+
+  int _rangeRank(int days) => days == 0 ? 100000 : days;
+
+  void _updateUsersFilterFromData(int days, Map<String, dynamic> data) {
+    final rawUsers = _asList(data['users_filter']).map(_asMap).toList();
+    if (rawUsers.isEmpty) return;
+
+    final rank = _rangeRank(days);
+    if (_usersFilter.isEmpty || rank >= _rangeRank(_usersFilterSpanDays)) {
+      _usersFilter = rawUsers;
+      _usersFilterSpanDays = days;
+      return;
+    }
+
+    // Merge any newly discovered users without shrinking the broader list
+    final merged = <String, Map<String, dynamic>>{
+      for (final u in _usersFilter) u['user_id']?.toString() ?? '': u,
+    };
+    for (final u in rawUsers) {
+      final uid = u['user_id']?.toString() ?? '';
+      if (uid.isNotEmpty && !merged.containsKey(uid)) {
+        merged[uid] = u;
+      }
+    }
+    _usersFilter = merged.values.toList()
+      ..sort((a, b) => _asInt(b['count']).compareTo(_asInt(a['count'])));
+  }
+
+  Future<Map<String, dynamic>> _loadSummaryData({
+    required int days,
+    required String? userId,
+    bool refresh = false,
+  }) {
+    final key = _summaryKey(days, userId);
+    if (!refresh) {
+      final cached = _summaryCache[key];
+      if (cached != null) return Future.value(cached);
+      final inFlight = _inFlightSummaries[key];
+      if (inFlight != null) return inFlight;
+    }
+
+    final api = Provider.of<ApiProvider>(context, listen: false);
+    final future = api
+        .fetchAdminAuditSummary(
+          days: days,
+          userId: userId,
+          refresh: refresh,
+        )
+        .then((data) {
+      _summaryCache[key] = data;
+      return data;
+    }).whenComplete(() {
+      _inFlightSummaries.remove(key);
+    });
+
+    _inFlightSummaries[key] = future;
+    return future;
+  }
+
+  Future<void> _fetchSummary({
+    bool refresh = false,
+    bool prefetchOthers = true,
+  }) async {
+    final targetDays = _selectedDays;
+    final targetUser = _selectedUserId;
+    final key = _summaryKey(targetDays, targetUser);
+
+    if (refresh) {
+      _prefetchGeneration++;
+      _summaryCache.removeWhere((k, _) => k.endsWith('|$targetUser') || k.endsWith('|${targetUser ?? ''}'));
+    }
+
+    final cached = refresh ? null : _summaryCache[key];
+    if (cached != null) {
+      setState(() {
+        _summary = cached;
+        _updateUsersFilterFromData(targetDays, cached);
+        _summaryError = null;
+        _isLoadingSummary = false;
+      });
+      if (prefetchOthers) {
+        _prefetchOtherRanges(targetUser);
+      }
+      return;
+    }
+
+    final gen = _prefetchGeneration;
     setState(() {
       _isLoadingSummary = true;
       _summaryError = null;
     });
     try {
-      final api = Provider.of<ApiProvider>(context, listen: false);
-      final data = await api.fetchAdminAuditSummary(
-        days: _selectedDays,
-        userId: _selectedUserId,
+      final data = await _loadSummaryData(
+        days: targetDays,
+        userId: targetUser,
         refresh: refresh,
       );
       if (!mounted) return;
-      final rawUsers = _asList(data['users_filter']);
-      setState(() {
-        _summary = data;
-        _usersFilter = rawUsers.map(_asMap).toList();
-        _isLoadingSummary = false;
-      });
+      _updateUsersFilterFromData(targetDays, data);
+      if (_selectedDays == targetDays && _selectedUserId == targetUser) {
+        setState(() {
+          _summary = data;
+          _isLoadingSummary = false;
+        });
+      }
+      if (prefetchOthers && gen == _prefetchGeneration) {
+        _prefetchOtherRanges(targetUser);
+      }
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _summaryError = e.toString().replaceFirst('Exception: ', '');
-        _isLoadingSummary = false;
-      });
+      if (_selectedDays == targetDays && _selectedUserId == targetUser) {
+        setState(() {
+          _summaryError = e.toString().replaceFirst('Exception: ', '');
+          _isLoadingSummary = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _prefetchOtherRanges(String? targetUser) async {
+    final gen = ++_prefetchGeneration;
+    const prefetchOrder = [30, 90, 0];
+    for (final d in prefetchOrder) {
+      if (!mounted || gen != _prefetchGeneration || _selectedUserId != targetUser) {
+        return;
+      }
+      final key = _summaryKey(d, targetUser);
+      if (_summaryCache.containsKey(key)) continue;
+      try {
+        final data = await _loadSummaryData(days: d, userId: targetUser);
+        if (!mounted || gen != _prefetchGeneration) return;
+        setState(() {
+          _updateUsersFilterFromData(d, data);
+          // If the user switched onto this range while it was loading, render it now
+          if (_selectedDays == d && _selectedUserId == targetUser) {
+            _summary = data;
+            _summaryError = null;
+            _isLoadingSummary = false;
+          }
+        });
+      } catch (_) {
+        // Silently ignore background prefetch failures; explicit selection will surface errors
+      }
     }
   }
 
@@ -205,19 +331,33 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
   void _setDaysFilter(int days) {
     if (_selectedDays == days) return;
     setState(() => _selectedDays = days);
-    _fetchSummary();
+    final cached = _summaryCache[_summaryKey(days, _selectedUserId)];
+    if (cached != null) {
+      setState(() {
+        _summary = cached;
+        _updateUsersFilterFromData(days, cached);
+        _summaryError = null;
+        _isLoadingSummary = false;
+      });
+    } else {
+      _fetchSummary(prefetchOthers: false);
+    }
     if (_logsLoadedOnce) _fetchLogs(reset: true);
   }
 
   void _setUserFilter(String? userId) {
     if (_selectedUserId == userId) return;
-    setState(() => _selectedUserId = userId);
-    _fetchSummary();
+    _prefetchGeneration++;
+    setState(() {
+      _selectedUserId = userId;
+      _summary = _summaryCache[_summaryKey(_selectedDays, userId)];
+    });
+    _fetchSummary(prefetchOthers: true);
     if (_logsLoadedOnce) _fetchLogs(reset: true);
   }
 
   void _refreshAll() {
-    _fetchSummary(refresh: true);
+    _fetchSummary(refresh: true, prefetchOthers: true);
     if (_tabController.index == 2 || _logsLoadedOnce) {
       _fetchLogs(reset: true);
     }
@@ -477,9 +617,17 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
                   final selected = _selectedDays == days;
                   return Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
+                    child: FilterChip(
                       label: Text(opt['label'] as String),
                       selected: selected,
+                      selectedColor: Theme.of(context).colorScheme.primary,
+                      checkmarkColor: Theme.of(context).colorScheme.onPrimary,
+                      labelStyle: TextStyle(
+                        color: selected
+                            ? Theme.of(context).colorScheme.onPrimary
+                            : Theme.of(context).colorScheme.onSurface,
+                        fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                      ),
                       visualDensity: VisualDensity.compact,
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       onSelected: (_) => _setDaysFilter(days),
@@ -532,9 +680,11 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
               decoration: BoxDecoration(
                 color: _selectedUserId != null
-                    ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.14)
-                    : Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(10),
+                    ? Theme.of(context).colorScheme.primary
+                    : (Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF1E1E1E)
+                        : Colors.black.withValues(alpha: 0.05)),
+                borderRadius: BorderRadius.circular(8),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -543,8 +693,8 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
                     Icons.person_outline_rounded,
                     size: 16,
                     color: _selectedUserId != null
-                        ? Theme.of(context).colorScheme.primary
-                        : Theme.of(context).hintColor,
+                        ? Theme.of(context).colorScheme.onPrimary
+                        : Theme.of(context).colorScheme.onSurface,
                   ),
                   const SizedBox(width: 4),
                   ConstrainedBox(
@@ -554,14 +704,22 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: _selectedUserId != null
+                            ? FontWeight.bold
+                            : FontWeight.w500,
                         color: _selectedUserId != null
-                            ? Theme.of(context).colorScheme.primary
-                            : null,
+                            ? Theme.of(context).colorScheme.onPrimary
+                            : Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
                   ),
-                  const Icon(Icons.arrow_drop_down_rounded, size: 16),
+                  Icon(
+                    Icons.arrow_drop_down_rounded,
+                    size: 16,
+                    color: _selectedUserId != null
+                        ? Theme.of(context).colorScheme.onPrimary
+                        : Theme.of(context).colorScheme.onSurface,
+                  ),
                 ],
               ),
             ),
@@ -601,6 +759,10 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
               padding: EdgeInsets.only(bottom: 10),
               child: LinearProgressIndicator(minHeight: 2.5),
             ),
+          if (_selectedUserId != null) ...[
+            _buildSelectedUserActivityCard(context, kpis),
+            const SizedBox(height: 12),
+          ],
           _buildKpiGrid(context, kpis),
           const SizedBox(height: 16),
           if (observations.isNotEmpty) ...[
@@ -618,6 +780,143 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
           _buildWeekdayChartCard(context, weekday),
           const SizedBox(height: 8),
           _buildMetaFooter(context, kpis),
+        ],
+      ),
+    );
+  }
+
+  Map<String, String?> _resolveLastAppActivityForSelectedUser(Map<String, dynamic> kpis) {
+    final targetUid = _selectedUserId;
+    if (targetUid == null || targetUid == 'system') {
+      return const {'timestamp': null, 'action': null};
+    }
+
+    // 1. Prefer exact all-time active in-app timestamp returned by backend
+    //    (APP_LAUNCH / SCREEN_SWITCH only — excludes system/reminder triggers)
+    final fromApi = kpis['last_user_activity_at']?.toString();
+    if (fromApi != null && fromApi.isNotEmpty) {
+      return {
+        'timestamp': fromApi,
+        'action': kpis['last_user_activity_action']?.toString(),
+      };
+    }
+
+    // 2. Fallback strictly to `last_app_active` from broadest cached summary (All > 90d > 30d > 7d)
+    for (final d in const [0, 90, 30, 7]) {
+      final cachedAll = _summaryCache[_summaryKey(d, null)];
+      if (cachedAll == null) continue;
+      for (final raw in _asList(cachedAll['user_leaderboard'])) {
+        final entry = _asMap(raw);
+        if (entry['user_id']?.toString() == targetUid) {
+          final lastApp = entry['last_app_active']?.toString();
+          if (lastApp != null && lastApp.isNotEmpty) {
+            return {
+              'timestamp': lastApp,
+              'action': entry['last_app_active_action']?.toString(),
+            };
+          }
+        }
+      }
+    }
+
+    return const {'timestamp': null, 'action': null};
+  }
+
+  Widget _buildSelectedUserActivityCard(
+    BuildContext context,
+    Map<String, dynamic> kpis,
+  ) {
+    final uid = _selectedUserId!;
+    final userInfo = _usersFilter.firstWhere(
+      (u) => u['user_id']?.toString() == uid,
+      orElse: () => {'label': uid == 'system' ? 'System / Global' : uid, 'email': ''},
+    );
+    final label = userInfo['label']?.toString() ?? uid;
+    final email = userInfo['email']?.toString() ?? '';
+    final activity = _resolveLastAppActivityForSelectedUser(kpis);
+    final lastTs = activity['timestamp'];
+    final lastAction = activity['action'];
+    final primary = Theme.of(context).colorScheme.primary;
+    final initial = label.isNotEmpty ? label[0].toUpperCase() : '?';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: primary.withValues(
+          alpha: Theme.of(context).brightness == Brightness.dark ? 0.14 : 0.08,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: primary.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 20,
+            backgroundColor: primary.withValues(alpha: 0.18),
+            child: uid == 'system'
+                ? Icon(Icons.dns_rounded, size: 18, color: primary)
+                : Text(
+                    initial,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: primary,
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                if (email.isNotEmpty)
+                  Text(
+                    email,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor),
+                  ),
+                const SizedBox(height: 5),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(Icons.schedule_rounded, size: 13.5, color: primary),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        uid == 'system'
+                            ? 'System-generated trigger events (no app usage)'
+                            : (lastTs != null
+                                ? 'Last app use: ${_formatRelative(lastTs)} (${_formatExact(lastTs)})'
+                                    '${lastAction != null && lastAction.isNotEmpty ? ' · ${_prettyAction(lastAction)}' : ''}'
+                                : 'Last app use: No active app usage recorded'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Clear user filter',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _setUserFilter(null),
+            icon: const Icon(Icons.close_rounded, size: 18),
+          ),
         ],
       ),
     );
@@ -1073,6 +1372,7 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
     bool selected,
     ValueChanged<bool> onChanged,
   ) {
+    final scheme = Theme.of(context).colorScheme;
     return FilterChip(
       label: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1080,13 +1380,24 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
           Container(
             width: 8,
             height: 8,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: selected
+                  ? Border.all(color: scheme.onPrimary, width: 1.2)
+                  : null,
+            ),
           ),
           const SizedBox(width: 5),
           Text(label, style: const TextStyle(fontSize: 11.5)),
         ],
       ),
       selected: selected,
+      selectedColor: scheme.primary,
+      labelStyle: TextStyle(
+        color: selected ? scheme.onPrimary : scheme.onSurface,
+        fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+      ),
       onSelected: onChanged,
       showCheckmark: false,
       visualDensity: VisualDensity.compact,
@@ -2245,10 +2556,16 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF1E1E1E)
+                        : Colors.black.withValues(alpha: 0.05),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.sort_rounded, size: 20),
+                  child: Icon(
+                    Icons.sort_rounded,
+                    size: 20,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                 ),
               ),
             ],
@@ -2265,7 +2582,14 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
                 child: FilterChip(
                   label: const Text('v≥10 Churn', style: TextStyle(fontSize: 12)),
                   selected: _highChurnOnly,
-                  selectedColor: AppTheme.errorColor(context).withValues(alpha: 0.18),
+                  selectedColor: Theme.of(context).colorScheme.primary,
+                  checkmarkColor: Theme.of(context).colorScheme.onPrimary,
+                  labelStyle: TextStyle(
+                    color: _highChurnOnly
+                        ? Theme.of(context).colorScheme.onPrimary
+                        : Theme.of(context).colorScheme.onSurface,
+                    fontWeight: _highChurnOnly ? FontWeight.bold : FontWeight.normal,
+                  ),
                   visualDensity: VisualDensity.compact,
                   onSelected: (v) {
                     setState(() => _highChurnOnly = v);
@@ -2275,11 +2599,20 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
               ),
               ..._logActionFilters.map((f) {
                 final val = f['value']!;
+                final isSelected = _selectedLogAction == val;
                 return Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
+                  child: FilterChip(
                     label: Text(f['label']!, style: const TextStyle(fontSize: 12)),
-                    selected: _selectedLogAction == val,
+                    selected: isSelected,
+                    selectedColor: Theme.of(context).colorScheme.primary,
+                    checkmarkColor: Theme.of(context).colorScheme.onPrimary,
+                    labelStyle: TextStyle(
+                      color: isSelected
+                          ? Theme.of(context).colorScheme.onPrimary
+                          : Theme.of(context).colorScheme.onSurface,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    ),
                     visualDensity: VisualDensity.compact,
                     onSelected: (_) {
                       setState(() => _selectedLogAction = val);
