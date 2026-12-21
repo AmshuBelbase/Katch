@@ -124,6 +124,11 @@ class ApiProvider extends ChangeNotifier {
   List<dynamic> transactions = [];
   List<dynamic> chatHistory = [];
   List<dynamic> expenseCategories = [];
+  List<dynamic> notifications = [];
+  int totalNotificationsCount = 0;
+  int unreadNotificationsCount = 0;
+  bool isLoadingNotifications = false;
+  String? notificationsError;
   Future<void>? initFuture;
   String connectionStatus = "Initializing Katch...";
   int remainingChats = 15;
@@ -214,6 +219,7 @@ class ApiProvider extends ChangeNotifier {
         _fetchRemindersInternal(),
         _fetchTransactionsInternal(),
         _fetchExpenseCategoriesInternal(),
+        _fetchNotificationsInternal(),
         fetchChatStatus(),
         fetchUserRole(),
       ]);
@@ -289,6 +295,11 @@ class ApiProvider extends ChangeNotifier {
     transactions.clear();
     chatHistory.clear();
     expenseCategories.clear();
+    notifications.clear();
+    totalNotificationsCount = 0;
+    unreadNotificationsCount = 0;
+    isLoadingNotifications = false;
+    notificationsError = null;
     remainingChats = 15;
     isAdmin = false;
     Alarm.stopAll();
@@ -1069,6 +1080,220 @@ class ApiProvider extends ChangeNotifier {
       return false;
     } finally {
       _setLoading(false);
+    }
+  }
+
+  // --- NOTIFICATION HISTORY ---
+  Future<void> fetchNotifications({int limit = 50, int offset = 0, bool append = false}) async {
+    await initFuture;
+    if (!append) {
+      isLoadingNotifications = true;
+      notificationsError = null;
+      notifyListeners();
+    }
+    await _fetchNotificationsInternal(limit: limit, offset: offset, append: append);
+    isLoadingNotifications = false;
+    notifyListeners();
+  }
+
+  Future<void> _fetchNotificationsInternal({int limit = 50, int offset = 0, bool append = false}) async {
+    try {
+      final response = await _authorizedRequest(
+        (headers) => http.get(
+          Uri.parse('$baseUrl/notifications?limit=$limit&offset=$offset'),
+          headers: headers,
+        ),
+      );
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final List<dynamic> fetched = data['results'] ?? [];
+        if (append) {
+          final existingIds = notifications.map((n) => n['id'].toString()).toSet();
+          for (final item in fetched) {
+            if (!existingIds.contains(item['id'].toString())) {
+              notifications.add(item);
+              existingIds.add(item['id'].toString());
+            }
+          }
+        } else {
+          notifications = fetched;
+        }
+        totalNotificationsCount = data['total_count'] ?? notifications.length;
+        unreadNotificationsCount = data['unread_count'] ??
+            notifications.where((n) => n['is_read'] != true).length;
+        notificationsError = null;
+        notifyListeners();
+      } else {
+        notificationsError = _extractErrorDetail(response, 'Failed to load notification history');
+        debugPrint('Failed to fetch notifications: $notificationsError');
+      }
+    } catch (e) {
+      notificationsError = 'Could not load notifications: $e';
+      debugPrint('Error fetching notifications: $e');
+    }
+  }
+
+  Future<bool> markNotificationRead(String id) async {
+    await initFuture;
+    final index = notifications.indexWhere((n) => n['id'].toString() == id);
+    if (index != -1 && notifications[index]['is_read'] == true) {
+      return true;
+    }
+
+    if (index != -1) {
+      notifications[index]['is_read'] = true;
+      if (unreadNotificationsCount > 0) unreadNotificationsCount--;
+      notifyListeners();
+    }
+
+    try {
+      final response = await _authorizedRequest(
+        (headers) => http.put(
+          Uri.parse('$baseUrl/notifications/$id/read'),
+          headers: headers,
+        ),
+      );
+      if (response.statusCode == 200) {
+        return true;
+      }
+      if (index != -1) {
+        notifications[index]['is_read'] = false;
+        unreadNotificationsCount++;
+        notifyListeners();
+      }
+      return false;
+    } catch (e) {
+      if (index != -1) {
+        notifications[index]['is_read'] = false;
+        unreadNotificationsCount++;
+        notifyListeners();
+      }
+      return false;
+    }
+  }
+
+  Future<bool> markAllNotificationsRead() async {
+    await initFuture;
+    final previousUnreadIds = notifications
+        .where((n) => n['is_read'] != true)
+        .map((n) => n['id'].toString())
+        .toSet();
+    final previousUnreadCount = unreadNotificationsCount;
+
+    if (previousUnreadIds.isEmpty && unreadNotificationsCount == 0) {
+      return true;
+    }
+
+    for (final n in notifications) {
+      n['is_read'] = true;
+    }
+    unreadNotificationsCount = 0;
+    notifyListeners();
+
+    try {
+      final response = await _authorizedRequest(
+        (headers) => http.put(
+          Uri.parse('$baseUrl/notifications/read-all'),
+          headers: headers,
+        ),
+      );
+      if (response.statusCode == 200) {
+        return true;
+      }
+      for (final n in notifications) {
+        if (previousUnreadIds.contains(n['id'].toString())) {
+          n['is_read'] = false;
+        }
+      }
+      unreadNotificationsCount = previousUnreadCount;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      for (final n in notifications) {
+        if (previousUnreadIds.contains(n['id'].toString())) {
+          n['is_read'] = false;
+        }
+      }
+      unreadNotificationsCount = previousUnreadCount;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> deleteNotification(String id) async {
+    await initFuture;
+    final index = notifications.indexWhere((n) => n['id'].toString() == id);
+    Map<String, dynamic>? backup;
+    bool wasUnread = false;
+    if (index != -1) {
+      backup = Map<String, dynamic>.from(notifications[index]);
+      wasUnread = backup['is_read'] != true;
+      notifications.removeAt(index);
+      if (totalNotificationsCount > 0) totalNotificationsCount--;
+      if (wasUnread && unreadNotificationsCount > 0) unreadNotificationsCount--;
+      notifyListeners();
+    }
+
+    try {
+      final response = await _authorizedRequest(
+        (headers) => http.delete(
+          Uri.parse('$baseUrl/notifications/$id'),
+          headers: headers,
+        ),
+      );
+      if (response.statusCode == 200) {
+        return true;
+      }
+      if (backup != null) {
+        notifications.insert(index, backup);
+        totalNotificationsCount++;
+        if (wasUnread) unreadNotificationsCount++;
+        notifyListeners();
+      }
+      return false;
+    } catch (e) {
+      if (backup != null) {
+        notifications.insert(index, backup);
+        totalNotificationsCount++;
+        if (wasUnread) unreadNotificationsCount++;
+        notifyListeners();
+      }
+      return false;
+    }
+  }
+
+  Future<bool> clearAllNotifications() async {
+    await initFuture;
+    final backupList = List<dynamic>.from(notifications);
+    final backupTotal = totalNotificationsCount;
+    final backupUnread = unreadNotificationsCount;
+
+    notifications.clear();
+    totalNotificationsCount = 0;
+    unreadNotificationsCount = 0;
+    notifyListeners();
+
+    try {
+      final response = await _authorizedRequest(
+        (headers) => http.delete(
+          Uri.parse('$baseUrl/notifications'),
+          headers: headers,
+        ),
+      );
+      if (response.statusCode == 200) {
+        return true;
+      }
+      notifications = backupList;
+      totalNotificationsCount = backupTotal;
+      unreadNotificationsCount = backupUnread;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      notifications = backupList;
+      totalNotificationsCount = backupTotal;
+      unreadNotificationsCount = backupUnread;
+      notifyListeners();
+      return false;
     }
   }
 

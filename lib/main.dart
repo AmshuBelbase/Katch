@@ -104,6 +104,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
             api.fetchMemories();
             api.fetchReminders();
             api.fetchTransactions();
+            api.fetchNotifications();
             api.fetchChatStatus();
             api.fetchUserRole();
             AuditService().logAppLaunch();
@@ -183,6 +184,7 @@ class DashboardShellState extends State<DashboardShell>
       api.fetchReminders();
       api.fetchMemories();
       api.fetchTransactions();
+      api.fetchNotifications();
     }
   }
 
@@ -667,6 +669,7 @@ class DashboardShellState extends State<DashboardShell>
         api.fetchReminders();
         api.fetchMemories();
         api.fetchTransactions();
+        api.fetchNotifications();
       }
     });
 

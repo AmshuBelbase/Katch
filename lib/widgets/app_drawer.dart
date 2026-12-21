@@ -7,6 +7,7 @@ import '../theme.dart';
 import 'package:alarm/alarm.dart';
 import '../providers/api_provider.dart';
 import '../screens/settings_screen.dart';
+import '../screens/notification_history_screen.dart';
 import '../screens/admin_notification_screen.dart';
 import '../screens/admin_categories_screen.dart';
 
@@ -95,6 +96,51 @@ class AppDrawer extends StatelessWidget {
                       MaterialPageRoute(
                         builder: (context) => const SettingsScreen(),
                       ),
+                    );
+                  },
+                ),
+                Consumer<ApiProvider>(
+                  builder: (context, api, child) {
+                    final unread = api.unreadNotificationsCount;
+                    return ListTile(
+                      leading: Icon(
+                        Icons.notifications_outlined,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      title: const Text(
+                        'Notification History',
+                        style: TextStyle(fontWeight: FontWeight.w500),
+                      ),
+                      trailing: unread > 0
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).colorScheme.primary,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                unread > 99 ? '99+' : '$unread',
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.onPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            )
+                          : null,
+                      onTap: () {
+                        Navigator.pop(context); // Close drawer
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) =>
+                                const NotificationHistoryScreen(),
+                          ),
+                        );
+                      },
                     );
                   },
                 ),
